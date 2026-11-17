@@ -12,6 +12,7 @@ KAFKA_BIN=/opt/kafka/bin
 MONGO_PORT=27027
 KAFKA_PORT=19093
 REDIS_PORT=6390
+RABBIT_PORT=${RABBIT_PORT:-5673}
 MINIO_PORT=9000
 MINIO_USER=localkey
 MINIO_PASSWORD=localsecret
@@ -75,6 +76,7 @@ up() {
           "$KAFKA_BIN/kafka-storage.sh format -t ltlocal00000000000000 -c /cfg/server.properties --ignore-formatted && exec $KAFKA_BIN/kafka-server-start.sh /cfg/server.properties"
         ;;
       redis) ensure lt-redis -p $REDIS_PORT:6379 redis:7 ;;
+      rabbit) ensure lt-rabbit -p $RABBIT_PORT:5672 rabbitmq:3 ;;
       minio)
         ensure lt-minio -p $MINIO_PORT:9000 -e MINIO_ROOT_USER=$MINIO_USER -e MINIO_ROOT_PASSWORD=$MINIO_PASSWORD \
           minio/minio:latest server /data
@@ -93,6 +95,10 @@ up() {
         echo "kafka:  localhost:$KAFKA_PORT (SASL_SSL, PLAIN local/local) — node needs NODE_EXTRA_CA_CERTS=$LT_HOME/certs/cert.pem"
         ;;
       redis) echo "redis:  redis://localhost:$REDIS_PORT" ;;
+      rabbit)
+        for _ in $(seq 1 60); do docker logs lt-rabbit 2>&1 | grep -q "Server startup complete" && break; sleep 2; done
+        echo "rabbit: amqp://guest:guest@localhost:$RABBIT_PORT"
+        ;;
       minio)
         for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$MINIO_PORT/minio/health/live" >/dev/null && break; sleep 1; done
         echo "minio:  http://127.0.0.1:$MINIO_PORT ($MINIO_USER/$MINIO_PASSWORD) — set AWS_ENDPOINT_URL_S3 to it"
@@ -124,7 +130,7 @@ case "${1:-}" in
   topics) shift; topics "$@" ;;
   bucket) bucket "$2" ;;
   status) status ;;
-  stop) docker stop lt-mongo lt-kafka lt-redis lt-minio >/dev/null 2>&1 || true; echo "stopped (containers kept)" ;;
-  down) docker rm -f lt-mongo lt-kafka lt-redis lt-minio >/dev/null 2>&1 || true; echo "removed; certs kept in $LT_HOME" ;;
+  stop) docker stop lt-mongo lt-kafka lt-redis lt-minio lt-rabbit >/dev/null 2>&1 || true; echo "stopped (containers kept)" ;;
+  down) docker rm -f lt-mongo lt-kafka lt-redis lt-minio lt-rabbit >/dev/null 2>&1 || true; echo "removed; certs kept in $LT_HOME" ;;
   *) sed -n '2,9p' "$0"; exit 1 ;;
 esac

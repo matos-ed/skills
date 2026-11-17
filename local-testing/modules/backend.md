@@ -20,6 +20,9 @@
 - Mesmo `package.json` e lockfile: o `run.sh` faz symlink do `node_modules`. Senão, copia o `.npmrc` (que usa `${GITHUB_TOKEN}`) e instala.
 - Se a `stage` andou desde que a branch saiu, teste o que vai entrar: um worktree em `origin/stage` com `git merge --no-commit origin/<branch>`.
 - Um banco por build (`DB_BRANCH`/`DB_BASE`) e o mesmo seed nos dois.
+- PR já mergeado: a `origin/stage` já tem a mudança e o A/B dá igual. Rode `BASE_REF=<primeiro pai do merge> run.sh start <repo>`; a variável da chamada vence a do perfil.
+- Serviço que depende de outro rodando local: um template alternativo no perfil (`ENV_TEMPLATE=<perfil>/env.integrated.template`) aponta para as portas do outro serviço, e `STUB_PORT` diferente evita que um `run.sh start` derrube o stub do outro.
+- Serviço com RabbitMQ: `infra.sh up ... rabbit` (porta 5673, `guest`/`guest`).
 
 ## Dados
 

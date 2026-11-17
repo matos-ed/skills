@@ -17,17 +17,22 @@ profile_dir="$SKILL_DIR/projects/$name"
 run_dir="$LT_HOME/runs/$name"
 
 [ -f "$profile_dir/profile.env" ] || { echo "no profile at $profile_dir — create it first (see modules/profiles.md)" >&2; exit 1; }
+# A BASE_REF given on the command line wins over the profile, e.g. the stage commit before a merged PR.
+base_ref_override="${BASE_REF:-}"
 # shellcheck disable=SC1091
 source "$profile_dir/profile.env"
-BASE_REF="${BASE_REF:-origin/stage}"
+BASE_REF="${base_ref_override:-${BASE_REF:-origin/stage}}"
 BUILD_CMD="${BUILD_CMD:-yarn -s build}"
 HEALTH_PATH="${HEALTH_PATH:-/public/health}"
 STUB_PORT="${STUB_PORT:-4010}"
+# ENV_TEMPLATE picks another template of the profile, e.g. one pointing at other services running locally.
 
 write_env() { # <target dir> <port> <db>
   mkdir -p "$1/environments"
   sed -e "s#__PORT__#$2#g" -e "s#__DB_NAME__#$3#g" -e "s#__LT_HOME__#$LT_HOME#g" -e "s#__STUB__#http://127.0.0.1:$STUB_PORT#g" \
-    "$profile_dir/env.template" > "$1/environments/.env"
+    "${ENV_TEMPLATE:-$profile_dir/env.template}" > "$1/environments/.env"
+  # Services that call dotenv.config() without a path read the file from the working directory.
+  ln -sf environments/.env "$1/.env"
 }
 
 start_server() { # <label> <source dir> <port>
