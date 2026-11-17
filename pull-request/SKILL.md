@@ -21,7 +21,7 @@ A commit message speaks to whoever does archaeology months later. A PR descripti
 
 1. **Resolve the language** — `git config --get skills.language`. Set: proceed silently. Empty: ask once (default `pt`), then `git config skills.language <pt|en>` with the user's OK.
 
-2. **Establish the range** — base branch from `gh repo view --json defaultBranchRef` (or the existing PR's own base; `gh pr view --json baseRefName,number` when one exists). Then `git log <base>..HEAD` for the commits and `git --no-pager diff <base>...HEAD` for the patch (`rtk proxy git diff <base>...HEAD` if a wrapper summarizes it).
+2. **Establish the range** — base branch from `gh repo view --json defaultBranchRef` (or the existing PR's own base; `gh pr view --json baseRefName,number` when one exists). Then `git log <base>..HEAD` for the commits and `git --no-pager diff <base>...HEAD` for the patch (`rtk proxy git diff <base>...HEAD` if a wrapper summarizes it). If the patch exceeds the PR limit in skill `product-developer`, stop and propose the split instead of opening it.
 
 3. **Honor the template** — when `.github/PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`, or `.github/PULL_REQUEST_TEMPLATE/` exists, fill **its** sections and keep its headings verbatim. Upstream projects bounce PRs that drop the template. The shape in step 4 applies only when there is none.
 
