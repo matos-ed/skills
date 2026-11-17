@@ -15,6 +15,7 @@
 
 ## HTTP externo
 
+- Chamada nova a outro serviço segue o padrão mais recente de cliente HTTP do projeto: o decorator de erro (log + rethrow) envolve o método, e a resposta de erro vira exceção tipada. Não escreva `try/catch` só para logar e relançar, nem copie o formato antigo do método vizinho no mesmo arquivo. O padrão da organização está em `local/`.
 - Separe o "não achou" de "falhou". Leia o status de negócio do terceiro, não só o HTTP. O Google, por exemplo, responde `200` com `status: REQUEST_DENIED`. Só o "não achou" pode virar fallback.
 - Em teste, o terceiro é stub: mock do `HttpClient`/serviço no teste de integração, e um stub HTTP local na verificação manual. Nunca aponte para STG/PRD nem use dado copiado de lá.
 - Mensagem sem `key` no Kafka derruba o consumer. Produza sempre com key.
