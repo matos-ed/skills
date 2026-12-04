@@ -69,5 +69,5 @@ Cost is a result, like tests passing. When a cycle finishes, tell the user what 
 
 ## Related
 
-- `session-orchestrator` — the delegation workflow these rules belong to
-- `subagents-manager` — model selection and the escalation marker the hook enforces
+- `parallel-harness` — the delegation workflow these rules belong to
+- `subagents-manager` — deprecated; model guidance now in `parallel-harness/modules/worker-briefs.md`

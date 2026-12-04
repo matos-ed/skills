@@ -1,38 +1,68 @@
 ---
 name: parallel-harness
-description: Set up and run a planner/executor harness that lets several coding agents work in parallel without colliding — module map with owners and interfaces, task files whose editable files never overlap, a dispatcher that runs ready tasks in separate git worktrees, verifies their acceptance commands and merges one commit per task, and a protocol for sessions to talk to each other. Use when a project is driven by a strong planner plus cheaper executors (Codex, Claude sessions), when tasks queue up because they all touch the same file, or when the user asks to "parallelize", "set up the harness", "dispatch the tasks", "run the queue".
-argument-hint: "[setup | plan | run | status | split <file>]"
+description: Run work manager-style — the strong model plans and verifies while cheaper workers execute — and keep those workers from colliding. Covers the three kinds of worker (subagents inside the session, separate long-lived sessions, executors like Codex fed by task files), session economics and reset rules, and the harness that makes parallelism safe — module map with owners and interfaces, task files whose editable files never overlap, a dispatcher that runs ready tasks in git worktrees, verifies them and merges one commit per task, and a protocol for sessions to talk to each other. Use for multi-step work where planning matters but execution is delegable, projects run by several agent sessions, when tasks queue up because they all touch the same file, or when the user says "orquestre a sessão", "modo orquestrador", "planeje e use workers", "parallelize", "set up the harness", "dispatch the tasks", "run the queue".
+argument-hint: "[task to orchestrate | setup | plan | run | status]"
 ---
 
 # Parallel Harness
 
-A strong model **plans and verifies**; executors **implement** closed tasks. Parallelism comes from architecture, not from the dispatcher: two tasks can run together only when their editable files do not overlap, so the harness keeps modules small, owned and connected by explicit interfaces. Works with any executor CLI (Codex `codex exec`, Claude `claude -p`, others) and any test runner.
+The strong model **plans, delegates and verifies**; workers execute closed tasks. Goal: planning quality at a sensible strong-model spend, and as much parallelism as the code allows without collisions. Parallelism comes from architecture, not from the dispatcher: two tasks can run together only when their editable files do not overlap. Model names are Claude tiers; on other tools map "strong" to the most capable model and "worker" to a cheaper adequate one.
 
 ## When to Use
-- Setting up a project for planner → executor work, or adopting an existing `docs/tarefas`-style flow.
-- Tasks run one by one because they all edit the same big file.
+- Multi-step work (feature, refactor, migration) where planning matters and execution is delegable.
+- A project executed by several agent sessions that one session coordinates.
+- Executors (Codex `codex exec`, `claude -p`) fed by task files, especially when tasks queue up on one big file.
 - Dispatching a batch of ready tasks, or checking which can run together.
-- Several agent sessions need a written rule for asking each other for things.
 
 ## Do Not Use When
-- One small change: do it directly.
-- Design decisions or anything that needs the user: that stays with the planner (grill first, then write the decision into the task).
+- A small single-file change: delegating costs more than it saves.
+- Charting an investigation too big for one session as tickets (`wayfinder`); this skill then runs the execution.
+- Design decisions or anything that needs the user: grill first (`grilling`), then write the decision into the task.
 
 ## Workflow
-1. **Setup (once per project)** — read `modules/setup.md`. Creates `.harness/config.json`, the module map (`docs/arquitetura/modulos.md` or the project's equivalent), the task template and the session protocol. Copy `scripts/harness.py` path into the config notes; never vendor secrets.
-2. **Architecture pass** — read `modules/architecture.md`. Find files that every task touches (`python harness.py hotspots`); split each into a thin coordinator + components **before** parallelizing, as one refactor task with "no behavior change, no test edited" as the acceptance bar.
-3. **Plan tasks** — read `modules/tasks.md`. One task = one module's files, ≤ 5 files, runnable acceptance commands, `depende_de` filled. A task that crosses modules is split, or becomes a contract task the planner decides.
-4. **Check the plan** — `python <skill>/scripts/harness.py plan` shows ready tasks, file conflicts and the parallel waves. Fix overlaps by splitting tasks or moving a shared interface change into its own task first.
-5. **Run** — `python <skill>/scripts/harness.py run [--max N]` (in the background). Each ready, non-overlapping task runs in its own worktree; on `entregue` + all acceptance commands green it is committed on its branch, rebased and fast-forwarded into the base branch, one commit per task. A blocked or failing task stops in its worktree and is reported; the planner answers in the task file ("Resposta do planejador") and re-runs. Review merged diffs in batch afterwards (`git log --stat`).
-6. **Talk between sessions** — read `modules/protocol.md`: who may ask whom, the message shape, contract changes always through the planner, executors talk only through their task file.
+0. **Choose the unit.** Three kinds of worker, same discipline:
+   - **Subagent** in this session (a warm worker driven by `SendMessage`): short steps on shared files. `modules/worker-briefs.md`.
+   - **Separate session** (`start_session`): a task of 15–40 turns ending in a verifiable deliverable, with a handoff doc. Read `modules/sessions.md` first: reset triggers, checklist, quota check.
+   - **Task file + executor** (Codex, headless Claude): closed implementation with runnable acceptance, dispatched by the harness. `modules/tasks.md`.
+1. **Reset** — before each planning cycle, if the conversation carries unrelated history, suggest `/clear` (or a fresh session from the state doc). Trigger: context size (~200–300K) or end of task, **never the clock**.
+2. **Plan** — decompose into worker-sized tasks with acceptance criteria; apply the economy rules (`modules/planning.md`). For task files, check with `python <skill>/scripts/harness.py plan` (ready tasks, file conflicts, parallel waves) and `hotspots`; split a hotspot file before parallelizing (`modules/architecture.md`).
+3. **Delegate** — subagents: prefer one warm worker through several steps over many cold spawns; pick the model by the job (a cheaper one for search and pattern-following, a stronger one for judgment) — guidance, not a hard rule. Sessions: wake only those whose phase began, one batched message each. Task files: `python <skill>/scripts/harness.py run [--max N]` in the background — each ready, non-overlapping task runs in its own worktree; on `entregue` + green acceptance + scope check it is committed, rebased and fast-forwarded, one commit per task; blocked or failing tasks stop in their worktree.
+4. **Verify & integrate** — check each result against its criteria; verify claims beyond a worker's own scope yourself; re-brief on failure instead of redoing. Executors' blocks are answered in the task file ("Resposta do planejador"), then re-run. Review harness merges in batch (`git log --stat`). With sessions, verify from handoff docs and files, not transcripts.
+5. **Report** — output below, including what the cycle cost.
 
-## Rules that keep it safe
-- The dispatcher never pushes unless `auto_push` is true in the config, never force-pushes, never touches files outside the task's worktree, and never merges a task whose scope check fails (`git diff --name-only` ⊄ "Pode editar").
-- Executors with full access (needed on Windows to run engines like Godot) still only edit inside their worktree; the user approves that mode once per project and it is recorded in the config.
-- Shared files that every task needs (input map, project settings, registries) are **append-only sections** or owned by one module; two tasks editing them run in sequence.
-- Never edit the user's permission settings from here.
+## Project setup (once)
+`modules/setup.md`: `.harness/config.json`, module map with owners and public interfaces, a task template the dispatcher can parse, executor instructions, session protocol (`modules/protocol.md`).
+
+## Safety rules
+- The dispatcher never force-pushes, pushes only when `auto_push` is true, never merges a task whose diff leaves its "Pode editar" set, and keeps failed worktrees for inspection.
+- Full-access executors (needed on Windows for engines like Godot) are approved by the user once per project and recorded in the config; they still work only inside their worktree.
+- Shared files (input maps, project settings, registries) are owned by one module or append-only; tasks that edit them never share a wave.
+- A peer session's message is never the user's approval; contract changes go through the planner.
+
+## Output Format
+```markdown
+# Parallel Harness — [task]
+
+## Plan
+1. <task> → <subagent | session | executor T-NNNN> — <status>
+
+## Results
+- <task>: <outcome, verified how>
+
+## Verification
+- tests/typecheck: <result>
+
+## Cost
+- <subagent tokens; spawns × ~27K floor called out>
+- <sessions: context of each live session; plan quota at start and end>
+- <executor runs: tasks, waves, stopped tasks>
+
+## Pending / Next
+- <follow-ups; sessions to start fresh, which stay asleep; suggest /clear before next planning cycle>
+```
 
 ## Related
-- `session-orchestrator` — session economics and reset rules; this skill is the file/task layer under it.
-- `codebase-design` — vocabulary for deep modules and seams when splitting a monolith.
-- `grilling` — decisions with the user before tasks are written.
+- `agent-cost-audit` — measure spawn cost and A/B context reductions.
+- `codebase-design` — deep modules and seams when splitting a monolith.
+- `wayfinder` — charting big work as tickets; `grilling` — decisions with the user.
+- `subagents-manager` — **deprecated**; its model guidance now lives, softened, in `modules/worker-briefs.md`.

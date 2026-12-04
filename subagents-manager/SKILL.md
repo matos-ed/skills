@@ -1,10 +1,13 @@
 ---
 name: subagents-manager
-description: Read BEFORE spawning ANY subagent/fork via the Agent tool. Defines which model to pick — Haiku by default, sonnet/opus only for specific justified cases — and the escalation marker the enforcement hook requires.
+description: DEPRECATED (2026-12-04) — use parallel-harness (modules/worker-briefs.md). Kept only for reference and for the subagent-model-guard hook, which still enforces the old rules until it is removed from settings.
 allowed-tools: Read
 ---
 
-# Subagents Manager
+# Subagents Manager (deprecated)
+
+> **Deprecated on 2026-12-04.** The user dropped the rigid model rules. Model guidance now lives, softened, in `parallel-harness/modules/worker-briefs.md`. The `subagent-model-guard` hook still enforces the old rules while it stays in `~/.claude/settings.json`.
+
 
 Consult this before every `Agent` tool call. A `PreToolUse` hook
 (`~/.claude/hooks/subagent-model-guard.py`) enforces these rules and will
