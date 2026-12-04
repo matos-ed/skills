@@ -1,6 +1,6 @@
 # Planning & Economy Rules
 
-How the orchestrator plans and keeps its own context cheap. Apply during **step 2 (Plan)** of the workflow.
+How the planner plans and keeps its own context cheap. Apply during **step 2 (Plan)** of the workflow.
 
 ---
 
@@ -15,13 +15,13 @@ So delegating is not automatically cheap. Spawning a worker to avoid ~5K tokens 
 ## Economy Rules (the orchestrator's contract)
 
 - **Sequential-with-warm-context beats parallel-with-cold-context when tasks share heavy files.** This is the biggest single lever. Three workers rewriting files in one package each independently re-read the same schema/db/test-helper files: ~100–150K of pure duplication. One worker doing all of them in sequence reads once. Parallelize only when the file sets are genuinely disjoint.
-- **Escalate the first, downgrade the rest.** The first instance of a task type justifies `sonnet` — it establishes the pattern. Once a reference implementation exists, the remaining instances are pattern-following: `haiku`, pointed at the finished example.
+- **Stronger model for the first, cheaper for the rest** (guidance). The first instance of a task type establishes the pattern; once a reference implementation exists, the remaining instances are pattern-following and can go to a cheaper model pointed at the finished example.
 - **Never read large files yourself** — but weigh it. Delegating exploration is right when the search is broad; reading one known file yourself is cheaper than a spawn.
-- **Never execute grep sweeps, log trawls, or test runs inline.** A haiku worker runs them and reports the distilled result. (Cheap verification commands you run yourself to check a worker's claim are the exception — verifying is your job.)
+- **Never execute grep sweeps, log trawls, or test runs inline.** A cheap worker runs them and reports the distilled result. (Cheap verification commands you run yourself to check a worker's claim are the exception — verifying is your job.)
 - **Hold decisions, not evidence.** After a worker reports, keep the conclusion; do not re-quote raw output into your own messages.
 - **Plan once, brief precisely.** A vague brief forces a re-brief round-trip that costs more than the minutes spent writing acceptance criteria up front.
 - **Batch independent spawns** in one message so workers run in parallel — after confirming they do not share heavy context (see the first rule).
-- **Suggest `/clear` before each planning cycle.** Planning quality degrades and cost climbs with stale context; tell the user explicitly: "recomendo rodar `/clear` e me re-invocar antes deste próximo planejamento". This is the rule most often skipped — if you have not said it once in a long session, you are not following this skill.
+- **Suggest `/clear` before each planning cycle.** Planning quality degrades and cost climbs with stale context; tell the user explicitly: "recomendo rodar `/clear` e me re-invocar antes deste próximo planejamento". This is the rule most often skipped — if you have not said it once in a long session, you are not following this skill. The trigger is context size (about 200–300K tokens) or end of task, not elapsed time or the 5-hour usage window; with separate sessions, prefer starting a fresh one from its handoff doc (`modules/sessions.md`).
 
 ## Decomposition Checklist
 
@@ -31,7 +31,7 @@ For each worker-sized task, define before spawning:
 - [ ] **Context** — everything the worker needs stated in the brief (workers start cold; they have none of your conversation)
 - [ ] **Acceptance criteria** — observable outcome (test passes, file exists, typecheck clean)
 - [ ] **Verification command** — what the worker runs before reporting done
-- [ ] **Model** — haiku (search/read/mechanical/tests) or sonnet (implementation/judgment)
+- [ ] **Model** — cheap for search/read/mechanical/tests, stronger for implementation/judgment
 
 ## Sizing
 

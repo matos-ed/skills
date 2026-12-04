@@ -1,26 +1,25 @@
 # Worker Briefs
 
-How to spawn and instruct workers. Apply during **step 3 (Delegate)** of the workflow.
+How to spawn and instruct workers. Apply during **step 3 (Delegate)** of the workflow (subagents and session briefs).
 
 ---
 
 ## Model Selection
 
-Always pass `model` explicitly (omitting defaults to expensive Opus). The global `subagent-model-guard` hook denies sonnet/opus/fable spawns whose prompt lacks a `MODEL-ESCALATION: <reason>` line.
+Pass `model` explicitly (omitting it may default to the expensive model). Pick by the job, not by a rule:
 
-| Work | Model | Escalation line |
-| --- | --- | --- |
-| Search, read, grep, run tests, mechanical edits, scaffolding | `haiku` | not needed |
-| **Repeating a task type a `sonnet` worker already did** — point it at the finished example | `haiku` | not needed |
-| First instance of an implementation task, multi-file edits, judgment calls | `sonnet` | required |
-| Anything | never `opus`/`fable` | the orchestrator IS the strong model |
+| Work | Usual choice |
+| --- | --- |
+| Search, read, grep, run tests, mechanical edits, following a finished example | a cheap model (`haiku`) |
+| First instance of an implementation task, multi-file edits, judgment calls | a mid model (`sonnet`) |
+| Planning and design | the strong model, i.e. you |
 
-**Sonnet is ~4x the price of Haiku — justify it per worker, not per project.** In the measured session, 93% of 912K went to Sonnet, and at least two of those workers were porting files to a pattern that an earlier worker had already established. Those were Haiku jobs. Ask: *does this worker have to figure something out, or follow something?* Following is Haiku.
+Ask: *does this worker have to figure something out, or follow something?* Following is cheap. If the user's setup has a hook that demands a `MODEL-ESCALATION: <reason>` line for stronger models, add it.
 
 ## Brief Template
 
 ```markdown
-MODEL-ESCALATION: implementation work requiring multi-file reasoning   <!-- sonnet only -->
+<!-- add MODEL-ESCALATION: <reason> here only if a hook in this setup requires it -->
 
 ## Task
 <one-paragraph deliverable>
