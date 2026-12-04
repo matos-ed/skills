@@ -247,6 +247,12 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
             if cfg.get("commit_trailer"):
                 msg += "\n" + cfg["commit_trailer"]
             sh(["git", "commit", "-q", "-m", msg], wt, check=True)
+            # engine-generated side files left untracked (e.g. .import) would block the rebase
+            # when the base branch has since committed the same paths; the worktree is disposable
+            ign = cfg.get("scope_ignore", [])
+            for f in sh(["git", "ls-files", "--others", "--exclude-standard"], wt).stdout.splitlines():
+                if any(fnmatch.fnmatch(f, g) for g in ign):
+                    (wt / f).unlink(missing_ok=True)
             r = sh(["git", "rebase", base], wt)
             if r.returncode != 0:
                 sh(["git", "rebase", "--abort"], wt)
