@@ -167,9 +167,10 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
         say(f"PARE: o checkout principal não está em {base}")
         return 2
     stopped = 0
+    dispatched: set[str] = set()  # a task runs at most once per `run`
     while True:
         tasks = load_tasks(root, cfg)
-        cand = [t for t in ready(tasks) if not only or t.id in only]
+        cand = [t for t in ready(tasks) if (not only or t.id in only) and t.id not in dispatched]
         batch: list[Task] = []
         for t in cand:
             if len(batch) < max_n and not conflicts(t, batch):
@@ -180,6 +181,7 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
         say("onda: " + ", ".join(t.id for t in batch))
         if dry:
             return 0
+        dispatched.update(t.id for t in batch)
         procs = {}
         for t in batch:
             wt = wt_dir / t.id
@@ -202,7 +204,10 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
             t = parse_task(wt / tasks[tid].path.relative_to(root), cfg)
             t.path = wt / tasks[tid].path.relative_to(root)
             if t.status != "entregue":
-                say(f"{tid}: PAROU (status '{t.status}'); ver Bloqueios em {t.path}")
+                # bring the block back to the main checkout, so the planner answers it there
+                # and `ready` no longer picks the task until it is set to `pronta` again
+                tasks[tid].path.write_text(t.path.read_text(encoding="utf-8"), encoding="utf-8")
+                say(f"{tid}: PAROU (status '{t.status}'); Bloqueios copiados para {tasks[tid].path}")
                 stopped += 1
                 continue
             for c in cfg.get("prepare", []):
@@ -228,7 +233,16 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
             txt = txt.replace("- Resultado: aceita | devolvida",
                               f"- Resultado: aceita pelo harness ({time.strftime('%Y-%m-%d')}); revisão do planejador em bloco pendente\n- Testes: {', '.join(t.tests)}", 1)
             t.path.write_text(txt, encoding="utf-8")
-            sh(["git", "add", "-A"], wt)
+            # stage only what belongs to the task: in-scope files, plus ignored side files
+            # (e.g. .uid/.import) whose source file is in scope; engine noise elsewhere is left out
+            task_rel = tasks[tid].path.relative_to(root).as_posix()
+            allowed = t.files + [task_rel]
+            keep = []
+            for f in changed:
+                src = re.sub(r"\.(uid|import)$", "", f)
+                if any(overlap(f, a) or overlap(src, a) for a in allowed):
+                    keep.append(f)
+            sh(["git", "add", "--", *keep], wt)
             msg = cfg.get("commit_template", "feat: {titulo} ({id})\n").format(id=tid, titulo=t.titulo, executor_name=cfg.get("executor_name", "executor"))
             if cfg.get("commit_trailer"):
                 msg += "\n" + cfg["commit_trailer"]
