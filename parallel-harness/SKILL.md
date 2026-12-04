@@ -31,7 +31,7 @@ The strong model **plans, delegates and verifies**; workers execute closed tasks
 5. **Report** — output below, including what the cycle cost.
 
 ## Project setup (once)
-`modules/setup.md`: `.harness/config.json`, module map with owners and public interfaces, a task template the dispatcher can parse, executor instructions, session protocol (`modules/protocol.md`).
+`modules/setup.md`: `.harness/config.json`, module map with owners and public interfaces, a task template the dispatcher can parse, executor instructions, session protocol (`modules/protocol.md`), and the Claude Code hooks in `hooks/` (state at session start, task-file lint, guard on files of running tasks, reminder of unreviewed tasks).
 
 ## Safety rules
 - The dispatcher never force-pushes, pushes only when `auto_push` is true, never merges a task whose diff leaves its "Pode editar" set, and keeps failed worktrees for inspection.

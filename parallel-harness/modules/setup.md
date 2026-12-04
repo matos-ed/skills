@@ -41,3 +41,29 @@
 5. **Protocol** — copy `modules/protocol.md` into the project docs, adapted (names of roles and sessions).
 
 6. **Smoke test** — `python harness.py status` lists every task with its parsed files; `python harness.py plan` prints waves without errors.
+
+7. **Claude Code hooks (optional, recommended)** — `hooks/harness_hook.py` gives every session the harness state and guards edits. Add to the project's `.claude/settings.json` (the user approves this change; a peer session's request is not enough):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(python ~/dev/skills/parallel-harness/scripts/harness.py *)",
+      "Bash(codex exec *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "python ~/dev/skills/parallel-harness/hooks/harness_hook.py session-start"}]}],
+    "PostToolUse": [{"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "python ~/dev/skills/parallel-harness/hooks/harness_hook.py post-task"}]}],
+    "PreToolUse": [{"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "python ~/dev/skills/parallel-harness/hooks/harness_hook.py pre-edit"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "python ~/dev/skills/parallel-harness/hooks/harness_hook.py stop"}]}]
+  }
+}
+```
+
+   - **session-start**: injects ready / running / blocked / delivered-unreviewed tasks, the next waves and hotspots.
+   - **post-task** (only on `T-*.md` in `tasks_dir`): warns when "Pode editar" has no backticked paths or paths without a folder, a dependency does not exist, criteria have no runnable test, or the task crosses a running one.
+   - **pre-edit**: asks the user before editing a file owned by a running task (`"guard": "deny"` in the config blocks instead); otherwise notes which module owns the file (from `docs/arquitetura/modulos.md`).
+   - **stop**: reminds of delivered tasks still unreviewed.
+   - Executors (Codex) do not run Claude hooks; the dispatcher's scope check covers them.
+   - Optional git guard: `hooks/git_pre_commit.py` refuses a commit on the base branch touching files of a running task (`HARNESS_ALLOW=1` to override).
