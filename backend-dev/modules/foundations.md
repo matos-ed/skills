@@ -44,6 +44,7 @@ If a dependency is optional, the service should **still boot without it** and de
 
 - **Consistent file naming** — pick one convention (e.g. `kebab-case`) and apply it everywhere, including one-module-per-domain-concept in `services/` and `repositories/`.
 - **Name by intent** — `findByEmail`, `saveChart`, `addAuthProvider`; never `doQuery`/`handle`/`process`.
+- **Descriptive names, always (mandatory)** — every variable, parameter, callback argument and destructured binding says what it holds: `snapshotObjectId`, not `s`; `(_, index)`, not `(_, i)`; `partner`, not `p`. No single letters and no abbreviations the reader has to decode, including short-lived callbacks and loop indexes. The same goes for keys of stored documents and payloads: `{ role, cpfMiddleDigits }`, not `{ r, d }`. Shortening keys to save space doesn't pay — storage compression absorbs repeated key names (measured: same disk size, one-letter vs. descriptive keys).
 - **Name compound conditions** (suggestion, not mandatory) — when an `if` combines more than two clauses, move it into a variable whose name states the meaning (`const hasChangedValidatedPhone = isV2 && validatedAt && phone !== previousPhone; if (hasChangedValidatedPhone)`), so the reader gets the intent without decoding the clauses.
 - **Match the existing codebase first** — these are defaults, not a mandate to restyle working code.
 
@@ -58,6 +59,7 @@ If a dependency is optional, the service should **still boot without it** and de
 [ ] Repository exposes intent-named ops and returns the entity (restore), never a live ORM document
 [ ] Service takes named-field dependencies via IParamsCreate*Service, no `deps` object
 [ ] Signatures have no inline composite types; interfaces live in the domain interface file
+[ ] No single-letter or abbreviated names — variables, callback args, document keys
 [ ] Every `if` has braces; named imports (`import { x } from 'lodash'`), no new default import
 [ ] Input validated at the edge against shared schemas (no drift; one source of truth)
 [ ] Serializers strip secrets via allow-list; no internal field leaks
