@@ -1,13 +1,13 @@
 ---
 name: backend-dev
-description: Build, refactor or review backend code (HTTP APIs, Node/TypeScript services) with layered clean architecture and DDD rules — thin routers, rich entities holding the invariants, services that only orchestrate, repository-isolated persistence, OpenAPI contract as first barrier, named interfaces, standardized errors with pt-BR messages, fallbacks that don't swallow failures. Use when creating or reviewing an endpoint, entity, service or business-rule validation. Every task that changes runtime code ends with mandatory local verification against local MongoDB/Kafka/Redis, A/B against the base branch.
+description: Build, refactor or review backend code (HTTP and gRPC APIs, consumers, Node/TypeScript services) with layered clean architecture and DDD rules — thin routers and gRPC handlers, rich entities holding the invariants, services that only orchestrate, repository-isolated persistence, OpenAPI contract as first barrier, named interfaces, standardized errors with pt-BR messages, fallbacks that don't swallow failures. Use when creating or reviewing an endpoint, entity, service or business-rule validation. Every task that changes runtime code ends with mandatory local verification against local MongoDB/Kafka/Redis, A/B against the base branch.
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash
 argument-hint: "[endpoint, entity or rule to build, refactor or review]"
 ---
 
 # Backend Dev
 
-Builds and refactors backend apps toward a maintainable, testable structure. The layering principles are framework-agnostic; the domain rules assume Node/TypeScript, OpenAPI, Mongo and Kafka. Organization-specific notes (shared packages and their quirks, internal libraries, error helpers) live in `local/`, which is git-ignored: read it when it exists. Adapt idioms to the project's conventions; never restyle working code to match the examples.
+Builds and refactors backend apps toward a maintainable, testable structure. The layering principles are framework-agnostic; the domain rules assume Node/TypeScript, OpenAPI, Mongo and Kafka. Organization-specific notes (shared packages and their quirks, internal libraries, error helpers) live in `local/`, which is git-ignored: read it when it exists. Adapt idioms to the project's conventions; never restyle working code to match the examples. A convention is naming and idiom, not a layering break: a sibling file that breaks these rules is no precedent for new code, and in review it does not excuse the new code (the old file stays as is).
 
 ## When to Use
 - Scaffolding a new backend service or API endpoint
