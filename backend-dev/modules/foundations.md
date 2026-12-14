@@ -51,8 +51,8 @@ If a dependency is optional, the service should **still boot without it** and de
 
 ```
 [ ] Dependency rule holds: http → services → infra → datastore, one direction
-[ ] Every entry point — route, controller, gRPC handler, consumer — is thin: validate + delegate + return via a serializer/adapter module, no mapping function inside the handler file
-[ ] No transport type (generated proto, DTO) imported in services or domain
+[ ] Every entry point — route, controller, gRPC handler, consumer — is thin: validate + delegate + return the service's result, no mapping function inside the handler file
+[ ] New files sit in the layers and folders the project's architecture already has
 [ ] DB driver / ORM imported ONLY inside infra/repositories
 [ ] Services are framework-free (no req/res, no ORM), only orchestrate, and throw domain errors
 [ ] Every invariant is in an entity method — none in the constructor or the service

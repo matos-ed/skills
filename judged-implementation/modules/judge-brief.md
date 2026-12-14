@@ -31,17 +31,20 @@ Read the surrounding code, not only the diff.
 Load and apply the skills `code-review`, `backend-dev` and `code-comments`
 (and `typescript` for .ts). The repo's CLAUDE.md and ai-context/ rules apply.
 
-Before judging, classify every new or changed file by layer (backend-dev
-`modules/layering.md`): delivery, adapter/serializer, service, domain,
-repository, external client. Any transport entry point is delivery, whatever
-its folder: a gRPC handler or a consumer is a controller and follows the same
-rules (validate, delegate, return through an adapter; no mapping function in
-the handler file). Then check each file against its layer's rules and the
-"Boundary violations to reject" table.
+Review against the project's architecture. First read the repo's layers and
+folders (for a service with few files, also the organization's service
+template or sibling services). Classify every new or changed file by the
+project's own layer: delivery, service, domain, repository, external client.
+Any transport entry point is delivery, whatever its folder: a gRPC handler or
+a consumer is a controller and follows the same rules (validate, delegate,
+return the service's result; no mapping function in the handler file). A new
+file in a layer or folder the project doesn't have is major. Then check each
+file against its layer's rules and the "Boundary violations to reject" table
+of backend-dev `modules/layering.md`.
 
-Matching an existing file of the repo is not a defense. When new code copies
-a sibling that breaks a rule, flag the new code as major and name the
-sibling as the source; do not ask to fix untouched files.
+A sibling file that strays from the project's architecture is not a defense.
+When new code copies one, flag the new code as major and name the sibling as
+the source; do not ask to fix untouched files.
 
 ## Severity
 - blocker — wrong behaviour, broken contract, security issue, failing build/test.

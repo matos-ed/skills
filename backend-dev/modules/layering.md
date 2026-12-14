@@ -17,7 +17,6 @@ src/
     middleware/      auth, async-handler, error-handler
     serializers/     internal record → public DTO (never leak secrets)
   grpc/              delivery too: gRPC handlers follow the routes' rules
-  adapters/          domain result → transport type (DTO, proto message); or serializers/
   domain/            entities holding the invariants (match the repo's existing location)
   services/          use-case orchestration (one module per domain concept)
   infra/             drivers — the outside world, isolated
@@ -36,9 +35,9 @@ src/
 ### Delivery (routes, controllers, gRPC handlers, consumers) — thin
 Every transport entry point is delivery, whatever folder the repo puts it in: an Express route or controller, a **gRPC handler** (e.g. `application/grpc/*`), a Kafka/RabbitMQ consumer, a cron entry. They all follow the same rules.
 
-A delivery handler does exactly three things: **validate the incoming request against the contract, delegate to a service, return the service's result through a serializer/adapter.** No business logic, no DB access, no mapping code of its own. Keep it short enough to read at a glance.
+A delivery handler does exactly three things: **validate the incoming request against the contract, delegate to a service, return the service's result.** No business logic, no DB access, no mapping code of its own. Keep it short enough to read at a glance.
 
-The mapping from the domain result to the transport type (OpenAPI DTO, proto message, event payload) lives in a **serializer/adapter module** beside the delivery layer (`http/serializers/`, `application/adapters/`, whatever the repo uses), never as a local function inside the handler file. Services and the domain never import transport types (generated protos, DTOs).
+The response gets its shape where the project's architecture puts that job — not in a layer this module would add. Read how the repo (and, for a new service, the organization's service template) hands data from the service to the handler, and follow it.
 
 ```ts
 // route — validate at the edge, delegate, return
@@ -92,9 +91,8 @@ Wrap third-party SDKs (payment, email, LLM, geocoding) behind your own module wi
 | Violation | Why it's wrong |
 | --- | --- |
 | Business logic inside a router | Untestable without HTTP; logic scatters |
-| Response mapping written inside a route, controller or gRPC handler | Delivery stops being thin; the mapping can't be reused or found by layer |
-| Service or domain importing a transport type (generated proto, DTO) | Ties the use case to one protocol; a second transport needs a second service |
-| New handler copying a sibling that breaks these rules | Precedent is not convention: new code follows the rules, the old one is left as is |
+| Response mapping written inside a route, controller or gRPC handler | Delivery stops being thin; the shape is built where the project's architecture puts it |
+| New file in a layer or folder the project's architecture doesn't have | Review follows the project's architecture, not a generic layout |
 | Invariant checked in a service or entity constructor | Belongs in an entity method; a constructor check breaks rehydrating legacy documents |
 | ORM/DB driver imported outside `infra/` | Couples rules to persistence; blocks swap |
 | Service importing `req`/`res` | Ties domain logic to the web framework |

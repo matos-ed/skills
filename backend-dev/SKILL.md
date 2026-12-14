@@ -7,7 +7,7 @@ argument-hint: "[endpoint, entity or rule to build, refactor or review]"
 
 # Backend Dev
 
-Builds and refactors backend apps toward a maintainable, testable structure. The layering principles are framework-agnostic; the domain rules assume Node/TypeScript, OpenAPI, Mongo and Kafka. Organization-specific notes (shared packages and their quirks, internal libraries, error helpers) live in `local/`, which is git-ignored: read it when it exists. Adapt idioms to the project's conventions; never restyle working code to match the examples. A convention is naming and idiom, not a layering break: a sibling file that breaks these rules is no precedent for new code, and in review it does not excuse the new code (the old file stays as is).
+Builds and refactors backend apps toward a maintainable, testable structure. The layering principles are framework-agnostic; the domain rules assume Node/TypeScript, OpenAPI, Mongo and Kafka. Organization-specific notes (shared packages and their quirks, internal libraries, error helpers) live in `local/`, which is git-ignored: read it when it exists. Adapt idioms to the project's conventions; never restyle working code to match the examples. Review against the project's architecture: its layers, its folders and how data crosses them, as the repo (or the organization's service template) does it; never bring in a layer or folder the project doesn't have. A sibling file that strays from that architecture is no precedent for new code (the old file stays as is).
 
 ## When to Use
 - Scaffolding a new backend service or API endpoint
