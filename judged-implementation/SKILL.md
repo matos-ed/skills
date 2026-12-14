@@ -21,7 +21,7 @@ A task with a **plan already decided** (files, approach, acceptance criteria). I
 
 1. **Prepare** — branch named after the bare Jira key, created from the repo's base branch on the remote (`origin/stage` for services, `origin/main` where that is the default). Move the Jira card to *Em andamento*. Done when: branch checked out clean, card moved.
 
-2. **Brief the implementer** — spawn `sonnet` with the brief template in `session-orchestrator/modules/worker-briefs.md`, filled with: the plan, the files to edit and not edit, conventions (point to `backend-dev`, `code-comments`, `typescript`, `qd-integration-tests` by name for it to load), the verify command (lint, typecheck, tests), and a tool-call budget. It must **not commit, push or open PRs**. Done when: it reports the verify command output green.
+2. **Brief the implementer** — spawn `sonnet` with the brief template in `parallel-harness/modules/worker-briefs.md`, filled with: the plan, the files to edit and not edit, conventions (point to `backend-dev`, `code-comments`, `typescript`, `qd-integration-tests` by name for it to load), the verify command (lint, typecheck, tests), and a tool-call budget. It must **not commit, push or open PRs**. Done when: it reports the verify command output green.
 
 3. **Judge** — spawn (round 1) or message (later rounds) the judge with `modules/judge-brief.md`. Give it the plan, the acceptance criteria and how to get the diff (`git diff <base>...HEAD` plus untracked files) — never the implementer's report. Done when: a verdict in the format of the brief comes back, with a `LAYERS` line for every new or changed file. A verdict missing files there goes back to the judge before you act on it.
 
