@@ -247,63 +247,107 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
                 log_event(root, cfg, tid, "bloqueio", "harness", f"executor parou com status '{t.status}'; ver Bloqueios na tarefa")
                 stopped += 1
                 continue
-            for c in cfg.get("prepare", []):
-                sh(c, wt, timeout=1800)
-            restore_generated(wt, cfg)
-            changed = [l[3:].strip().strip('"') for l in sh(["git", "status", "--porcelain", "-uall"], wt).stdout.splitlines()]
-            changed = [c.split(" -> ")[-1] for c in changed]
-            fora = scope_ok(changed, t, cfg, tasks[tid].path.relative_to(root).as_posix())
-            if fora:
-                say(f"{tid}: FORA DO ESCOPO {fora}; worktree mantido")
-                log_event(root, cfg, tid, "bloqueio", "harness", f"fora do escopo {fora}; worktree mantido")
+            if not integrar_worktree(root, cfg, tasks[tid].path, t, wt, br, say, run_dir):
                 stopped += 1
-                continue
-            falhas = []
-            for name in t.tests:
-                r = sh(cfg["test_command"].format(test=name), wt, timeout=900)
-                if not test_ok(r.stdout + r.stderr, cfg):
-                    falhas.append(name)
-                    (run_dir / f"{tid}.{name}.out").write_text(r.stdout + r.stderr, encoding="utf-8")
-            if falhas:
-                say(f"{tid}: testes falharam {falhas}; saídas em {run_dir}; worktree mantido")
-                log_event(root, cfg, tid, "verificado", "—", f"falhou: testes {falhas} fora []")
-                stopped += 1
-                continue
-            txt = t.path.read_text(encoding="utf-8").replace("status: entregue", "status: aceita", 1)
-            txt = txt.replace("- Resultado: aceita | devolvida",
-                              f"- Resultado: aceita pelo harness ({time.strftime('%Y-%m-%d')}); revisão do planejador em bloco pendente\n- Testes: {', '.join(t.tests)}", 1)
-            t.path.write_text(txt, encoding="utf-8")
-            # stage only what belongs to the task: in-scope files, plus ignored side files
-            # (e.g. .uid/.import) whose source file is in scope; engine noise elsewhere is left out
-            task_rel = tasks[tid].path.relative_to(root).as_posix()
-            allowed = t.files + [task_rel]
-            keep = []
-            for f in changed:
-                src = re.sub(r"\.(uid|import)$", "", f)
-                if any(overlap(f, a) or overlap(src, a) for a in allowed):
-                    keep.append(f)
-            sh(["git", "add", "--", *keep], wt)
-            msg = cfg.get("commit_template", "feat: {titulo} ({id})\n").format(id=tid, titulo=t.titulo, executor_name=cfg.get("executor_name", "executor"))
-            if cfg.get("commit_trailer"):
-                msg += "\n" + cfg["commit_trailer"]
-            sh(["git", "commit", "-q", "-m", msg], wt, check=True)
-            r = sh(["git", "rebase", base], wt)
-            if r.returncode != 0:
-                sh(["git", "rebase", "--abort"], wt)
-                say(f"{tid}: conflito ao rebasear em {base}; branch {br} mantido")
-                stopped += 1
-                continue
-            r = sh(["git", "merge", "--ff-only", br], root)
-            if r.returncode != 0:
-                say(f"{tid}: merge ff falhou: {r.stderr.strip()}; branch {br} mantido")
-                stopped += 1
-                continue
-            say(f"{tid}: ACEITA e integrada em {base} ({git('rev-parse --short HEAD', root)})")
-            log_event(root, cfg, tid, "aceita", "harness", f"commit {git('rev-parse --short HEAD', root)}; revisão do planejador em bloco")
-            sh(["git", "worktree", "remove", "--force", str(wt)], root)
-            sh(["git", "branch", "-d", br], root)
-            if cfg.get("auto_push"):
-                sh(["git", "push", "-q"], root)
+
+
+def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, t: Task, wt: Path, br: str, say, run_dir: Path) -> bool:
+    """Re-verify a delivered task in its worktree and, if green, commit it there, rebase and fast-forward."""
+    base = cfg.get("base_branch", "main")
+    tid = t.id
+    for c in cfg.get("prepare", []):
+        sh(c, wt, timeout=1800)
+    restore_generated(wt, cfg)
+    changed = [l[3:].strip().strip('"') for l in sh(["git", "status", "--porcelain", "-uall"], wt).stdout.splitlines()]
+    changed = [c.split(" -> ")[-1] for c in changed]
+    # sessions and executors close their task in the versioned ledger and may append to the
+    # shared registries; those are always in scope (merge=union keeps parallel appends)
+    comuns = cfg.get("shared_append", []) + [cfg.get("ledger", "docs/tarefas/ledger.md")]
+    task_rel = main_task_path.relative_to(root).as_posix()
+    tmp = Task(id=tid, path=t.path, files=t.files + comuns)
+    fora = scope_ok(changed, tmp, cfg, task_rel)
+    if fora:
+        say(f"{tid}: FORA DO ESCOPO {fora}; worktree mantido")
+        log_event(root, cfg, tid, "bloqueio", "harness", f"fora do escopo {fora}; worktree mantido")
+        return False
+    falhas = []
+    for name in t.tests:
+        try:
+            r = sh(cfg["test_command"].format(test=name), wt, timeout=cfg.get("test_timeout", 900))
+            saida = r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            saida = "TIMEOUT"
+        if not test_ok(saida, cfg):
+            falhas.append(name)
+            (run_dir / f"{tid}.{name}.out").write_text(saida, encoding="utf-8")
+    restore_generated(wt, cfg)
+    if falhas:
+        say(f"{tid}: testes falharam {falhas}; saídas em {run_dir}; worktree mantido")
+        log_event(root, cfg, tid, "verificado", "—", f"falhou: testes {falhas} fora []")
+        return False
+    log_event(root, cfg, tid, "verificado", "—", f"ok ({len(t.tests)} testes)")
+    txt = t.path.read_text(encoding="utf-8")
+    txt = re.sub(r"(?m)^status: .*$", "status: aceita", txt, count=1)
+    txt = txt.replace("- Resultado: aceita | devolvida",
+                      f"- Resultado: aceita pelo harness ({time.strftime('%Y-%m-%d')}); revisão do planejador em bloco pendente\n- Testes: {', '.join(t.tests)}", 1)
+    t.path.write_text(txt, encoding="utf-8")
+    # stage only what belongs to the task: in-scope files, plus ignored side files
+    # (e.g. .uid/.import) whose source file is in scope; engine noise elsewhere is left out
+    allowed = tmp.files + [task_rel]
+    keep = []
+    for f in changed + [task_rel]:
+        src = re.sub(r"\.(uid|import)$", "", f)
+        if f not in keep and any(overlap(f, a) or overlap(src, a) for a in allowed):
+            keep.append(f)
+    sh(["git", "add", "--", *keep], wt)
+    msg = cfg.get("commit_template", "feat: {titulo} ({id})\n").format(id=tid, titulo=t.titulo, executor_name=cfg.get("executor_name", "executor"))
+    if cfg.get("commit_trailer"):
+        msg += "\n" + cfg["commit_trailer"]
+    sh(["git", "commit", "-q", "-m", msg], wt, check=True)
+    # leftovers the task did not own (engine noise: imports, uids, regenerated files) would block
+    # the rebase; the task is committed, and this worktree is removed after the merge
+    sh(["git", "reset", "-q", "--hard", "HEAD"], wt)
+    sh(["git", "clean", "-fdq"], wt)
+    r = sh(["git", "rebase", base], wt)
+    if r.returncode != 0:
+        sh(["git", "rebase", "--abort"], wt)
+        say(f"{tid}: conflito ao rebasear em {base}; branch {br} mantido")
+        log_event(root, cfg, tid, "bloqueio", "harness", f"conflito ao rebasear em {base}; branch {br} mantido")
+        return False
+    r = sh(["git", "merge", "--ff-only", br], root)
+    if r.returncode != 0:
+        say(f"{tid}: merge ff falhou: {r.stderr.strip()}; branch {br} mantido")
+        log_event(root, cfg, tid, "bloqueio", "harness", f"merge ff falhou; branch {br} mantido")
+        return False
+    head = git("rev-parse --short HEAD", root)
+    say(f"{tid}: ACEITA e integrada em {base} ({head})")
+    log_event(root, cfg, tid, "aceita", "harness", f"commit {head}; revisão do planejador em bloco")
+    sh(["git", "worktree", "remove", "--force", str(wt)], root)
+    sh(["git", "branch", "-d", br], root)
+    if cfg.get("auto_push"):
+        sh(["git", "push", "-q"], root)
+    return True
+
+
+def cmd_integrar(root: Path, cfg: dict, tasks: dict, tid: str) -> int:
+    """Integrate a delivered task whose worktree the run kept (scope or test stop), without re-dispatching."""
+    if tid not in tasks:
+        print(f"{tid} não existe")
+        return 1
+    wt = root / cfg.get("worktrees_dir", ".harness/worktrees") / tid
+    if not wt.exists():
+        print(f"{tid}: sem worktree em {wt}")
+        return 1
+    rel = tasks[tid].path.relative_to(root)
+    t = parse_task(wt / rel, cfg)
+    t.path = wt / rel
+    if t.status != "entregue":
+        print(f"{tid}: status no worktree é '{t.status}', não 'entregue'")
+        return 1
+    run_dir = root / ".harness" / "runs" / time.strftime("%Y%m%d-%H%M%S")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    say = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    return 0 if integrar_worktree(root, cfg, tasks[tid].path, t, wt, f"harness/{tid}", say, run_dir) else 1
 
 
 # ------------------------------------------------------------------ ledger
@@ -803,7 +847,7 @@ def cmd_retro(root: Path, cfg: dict, tasks: dict) -> int:
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["status", "plan", "hotspots", "run", "log", "brief", "verificar", "fechar",
+    ap.add_argument("cmd", choices=["status", "plan", "hotspots", "run", "integrar", "log", "brief", "verificar", "fechar",
                                     "quadro", "decisoes", "proxima", "retro"])
     ap.add_argument("args", nargs="*", help="log: T-NNNN evento nota | brief/verificar/fechar: T-NNNN")
     ap.add_argument("--root", default=".")
@@ -850,6 +894,11 @@ def main() -> int:
             print(f"{len(ids):2d} tarefas  {n:5d} linhas  {f}  {ids}")
     elif a.cmd == "run":
         return run(root, cfg, a.max or cfg.get("max_parallel", 2), {x for x in a.only.split(",") if x}, a.dry_run)
+    elif a.cmd == "integrar":
+        if not a.args:
+            print("uso: harness.py integrar T-NNNN")
+            return 1
+        return cmd_integrar(root, cfg, tasks, a.args[0].upper())
     elif a.cmd in ("log", "brief", "verificar", "fechar"):
         if not a.args:
             print(f"uso: harness.py {a.cmd} T-NNNN ...")
