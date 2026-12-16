@@ -59,6 +59,9 @@ class Task:
     deps: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
+    # `cmd` → espera: `texto`: (comando, teste ou "", texto esperado)
+    checks: list[tuple[str, str, str]] = field(default_factory=list)
+    manual: list[str] = field(default_factory=list)
 
 
 def _front(text: str) -> dict[str, str]:
@@ -89,8 +92,36 @@ def parse_task(p: Path, cfg: dict) -> Task:
         t.files = [f.strip() for f in re.findall(r"`([^`]+)`", m.group(1)) if "/" in f or "." in f]
     crit = re.search(r"## Critérios de aceite(.*?)(\n## |\Z)", text, re.S)
     if crit:
-        t.tests = sorted(set(re.findall(cfg.get("test_pattern", r"tests/([A-Za-z0-9_]+)\.\w+"), crit.group(1))))
+        pat = cfg.get("test_pattern", r"tests/([A-Za-z0-9_]+)\.\w+")
+        todos = set(re.findall(pat, crit.group(1)))
+        com_espera: set[str] = set()
+        for linha in _linhas_criterio(crit.group(1)):
+            m = ESPERA_RE.match(linha)
+            if m:
+                cmd, esp = m.group(1).strip(), m.group(2)
+                tm = re.search(pat, cmd)
+                teste = tm.group(1) if tm else ""
+                t.checks.append((cmd, teste, esp))
+                if teste:
+                    com_espera.add(teste)
+            elif not re.search(pat, linha):
+                t.manual.append(linha)
+        # a test with an explicit `espera:` is judged by that text, not by "0 falhas"
+        t.tests = sorted(todos - com_espera)
     return t
+
+
+# `` `comando` → espera: `texto` `` right after the checkbox; prose before the arrow makes it manual
+ESPERA_RE = re.compile(r"^`+([^`]+?)`+\s*(?:→|->)\s*espera:\s*`+([^`]+?)`+")
+
+
+def _linhas_criterio(bloco: str) -> list[str]:
+    out = []
+    for l in bloco.splitlines():
+        m = re.match(r"\s*- \[[ xX]\]\s*(.*)", l)
+        if m:
+            out.append(m.group(1).strip())
+    return out
 
 
 def load_tasks(root: Path, cfg: dict) -> dict[str, Task]:
@@ -160,6 +191,38 @@ def test_ok(output: str, cfg: dict) -> bool:
     return bool(re.search(cfg.get("test_pass_regex", r"(?i)\b0 fail"), output))
 
 
+def _expande(cmd: str) -> str:
+    return re.sub(r"(^|\s)~(?=/)", lambda m: m.group(1) + Path.home().as_posix(), cmd)
+
+
+def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=print) -> list[str]:
+    """Run the task's tests ("0 falhas") and its `→ espera:` checks; return the names that failed."""
+    falhas = []
+
+    def um(nome: str, cmd: str, esp: str | None) -> None:
+        say(f"  {nome} ...")
+        try:
+            r = sh(cmd, cwd, timeout=cfg.get("test_timeout", 900))
+            saida = r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            saida = "TIMEOUT"
+        ok = (esp in saida and "TIMEOUT" != saida) if esp is not None else test_ok(saida, cfg)
+        say(f"  {nome}: {'ok' if ok else 'FALHOU'}" + (f" (espera: {esp})" if esp is not None else ""))
+        if not ok:
+            falhas.append(nome)
+            if out_dir:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / f"{t.id}.{re.sub(r'[^A-Za-z0-9_.-]', '_', nome)[:60]}.out").write_text(saida, encoding="utf-8")
+
+    for name in t.tests:
+        um(name, cfg["test_command"].format(test=name), None)
+    for i, (cmd, teste, esp) in enumerate(t.checks, 1):
+        # a Godot test runs through the configured test_command; anything else runs as written
+        c = cfg["test_command"].format(test=teste) if teste else _expande(cmd)
+        um(teste or f"criterio{i}", c, esp)
+    return falhas
+
+
 def scope_ok(changed: list[str], t: Task, cfg: dict, task_rel: str) -> list[str]:
     ign = cfg.get("scope_ignore", [])
     allowed = t.files + [task_rel]
@@ -206,6 +269,15 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
         batch: list[Task] = []
         for t in cand:
             if len(batch) < max_n and not conflicts(t, batch):
+                probs = problemas_ficha(root, cfg, t)
+                if probs:
+                    # a broken task file wastes an executor; the planner fixes it and runs again
+                    for p in probs:
+                        say(f"checar: {p}")
+                    say(f"{t.id}: não despachada (checar: {len(probs)} problemas)")
+                    dispatched.add(t.id)
+                    stopped += 1
+                    continue
                 batch.append(t)
         if not batch:
             say("nada pronto para rodar" if stopped == 0 else f"fim com {stopped} tarefa(s) parada(s)")
@@ -270,22 +342,14 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, t: Task, wt: 
         say(f"{tid}: FORA DO ESCOPO {fora}; worktree mantido")
         log_event(root, cfg, tid, "bloqueio", "harness", f"fora do escopo {fora}; worktree mantido")
         return False
-    falhas = []
-    for name in t.tests:
-        try:
-            r = sh(cfg["test_command"].format(test=name), wt, timeout=cfg.get("test_timeout", 900))
-            saida = r.stdout + r.stderr
-        except subprocess.TimeoutExpired:
-            saida = "TIMEOUT"
-        if not test_ok(saida, cfg):
-            falhas.append(name)
-            (run_dir / f"{tid}.{name}.out").write_text(saida, encoding="utf-8")
+    falhas = rodar_criterios(t, wt, cfg, run_dir, say=lambda m: None)
     restore_generated(wt, cfg)
+    n = len(t.tests) + len(t.checks)
     if falhas:
         say(f"{tid}: testes falharam {falhas}; saídas em {run_dir}; worktree mantido")
         log_event(root, cfg, tid, "verificado", "—", f"falhou: testes {falhas} fora []")
         return False
-    log_event(root, cfg, tid, "verificado", "—", f"ok ({len(t.tests)} testes)")
+    log_event(root, cfg, tid, "verificado", "—", f"ok ({n} testes)")
     txt = t.path.read_text(encoding="utf-8")
     txt = re.sub(r"(?m)^status: .*$", "status: aceita", txt, count=1)
     txt = txt.replace("- Resultado: aceita | devolvida",
@@ -542,11 +606,19 @@ def restore_generated(root: Path, cfg: dict) -> None:
             sh(["git", "checkout", "--", f], root)
 
 
-def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, prepare: bool, sessao: str) -> int:
+def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, prepare: bool, sessao: str,
+                  dry: bool = False) -> int:
     t = tasks.get(tid)
     if not t:
         print(f"{tid} não existe")
         return 1
+    if dry:  # run the criteria only: no scope, no ledger, no acceptance
+        falhas = rodar_criterios(t, root, cfg, None)
+        restore_generated(root, cfg)
+        for m in t.manual:
+            print(f"  conferir à mão: {m[:110]}")
+        print(f"{tid}: {'ok' if not falhas else 'falhou: ' + str(falhas)} (dry-run, nada registrado)")
+        return 1 if falhas else 0
     if prepare:
         for c in cfg.get("prepare", []):
             sh(c, root, timeout=1800)
@@ -554,31 +626,19 @@ def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, p
     rel = t.path.relative_to(root).as_posix()
     tmp = Task(id=t.id, path=t.path, files=t.files + cfg.get("shared_append", []) + [cfg.get("ledger", "docs/tarefas/ledger.md")])
     fora = scope_ok(changed_since_base(root, cfg), tmp, cfg, rel)
-    falhas = []
-    for name in t.tests:
-        print(f"  teste {name} ...", flush=True)
-        try:
-            r = sh(cfg["test_command"].format(test=name), root, timeout=cfg.get("test_timeout", 900))
-            saida = r.stdout + r.stderr
-        except subprocess.TimeoutExpired:
-            saida = "TIMEOUT"
-        ok = test_ok(saida, cfg)
-        print(f"  teste {name}: {'ok' if ok else 'FALHOU'}")
-        if not ok:
-            falhas.append(name)
-            d = root / ".harness" / "runs" / "verificar"
-            d.mkdir(parents=True, exist_ok=True)
-            (d / f"{tid}.{name}.out").write_text(saida, encoding="utf-8")
+    falhas = rodar_criterios(t, root, cfg, root / ".harness" / "runs" / "verificar", say=lambda m: print(m, flush=True))
     restore_generated(root, cfg)
+    for m in t.manual:
+        print(f"  conferir à mão: {m[:110]}")
     if not falhas and not fora:
-        nota = f"ok ({len(t.tests)} testes)"
+        nota = f"ok ({len(t.tests) + len(t.checks)} testes)"
     else:
         nota = f"falhou: testes {falhas} fora {fora}"
     log_event(root, cfg, tid, "verificado", "—", nota)
     print(f"{tid}: {nota}")
     if falhas:
         print(f"  saídas em .harness/runs/verificar/{tid}.<teste>.out")
-    if not t.tests:
+    if not t.tests and not t.checks:
         print("  aviso: nenhum teste nos critérios; só o escopo foi conferido")
     if falhas or fora:
         return 1
@@ -590,6 +650,71 @@ def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, p
         log_event(root, cfg, tid, "aceita", sessao or "master", "verificar PASSOU")
         print(f"{tid}: aceita (status no arquivo atualizado; falta o commit)")
     return 0
+
+
+CONDICIONAL = re.compile(r"(?i)\b(se existir|se houver|quando houver)\b")
+
+
+def _caminhos(txt: str) -> list[tuple[str, str]]:
+    """Paths in backticks: (path as written, text right after the closing backtick)."""
+    out = []
+    for m in re.finditer(r"`([^`\s]+)`([^`\n]{0,12})", txt):
+        c = m.group(1)
+        if c.startswith("res://"):
+            c = c[6:]
+        c = c.split("::", 1)[0].rstrip(".,;:")
+        if "/" not in c or any(ch in c for ch in "*?<>{}$") or re.match(r"^https?:", c) or c.startswith("-"):
+            continue
+        out.append((c, m.group(2)))
+    return out
+
+
+def problemas_ficha(root: Path, cfg: dict, t: Task) -> list[str]:
+    text = t.path.read_text(encoding="utf-8")
+    objetivo = _secao(text, "Objetivo")
+    probs = []
+
+    def existe(c: str) -> bool:
+        p = Path(c.replace("~", str(Path.home()), 1)) if c.startswith("~") else Path(c)
+        return (p if p.is_absolute() else root / p).exists()
+
+    blocos = []
+    m = re.search(r"\*\*Pode editar:\*\*(.*)", text)
+    if m:
+        blocos.append(("Pode editar", m.group(1)))
+    blocos.append(("Ler antes", _secao(text, "Ler antes")))
+    for nome, bloco in blocos:
+        caminhos = _caminhos(bloco)
+        novos = {c for c, depois in caminhos if "novo" in depois.lower() or c in objetivo
+                 or re.search(rf"`?{re.escape(Path(c).name)}\b", objetivo)}
+        for c, depois in caminhos:
+            src = re.sub(r"\.(uid|import)$", "", c)  # an engine side file follows its source file
+            if existe(c) or c in novos or existe(src) or src in novos or src in objetivo:
+                continue
+            probs.append(f"{t.id}: {nome}: `{c}` não existe (marque `(novo)` se é para criar)")
+    crit = re.search(r"## Critérios de aceite(.*?)(\n## |\Z)", text, re.S)
+    bloco = crit.group(1) if crit else ""
+    for teste in sorted(set(re.findall(r"res://tests/([A-Za-z0-9_]+)\.gd", bloco))):
+        rel = f"tests/{teste}.gd"
+        if not existe(rel) and not any(overlap(rel, f) for f in t.files):
+            probs.append(f"{t.id}: critério cita `res://{rel}`, que não existe e não está em Pode editar")
+    for linha in _linhas_criterio(bloco):
+        if CONDICIONAL.search(linha):
+            probs.append(f"{t.id}: critério condicional: {linha[:90]}")
+    return probs
+
+
+def cmd_checar(root: Path, cfg: dict, tasks: dict, ids: list[str]) -> int:
+    probs = []
+    for tid in ids:
+        if tid not in tasks:
+            print(f"{tid} não existe")
+            return 1
+        probs += problemas_ficha(root, cfg, tasks[tid])
+    for p in probs:
+        print(p)
+    print(f"checar: {len(probs)} problemas")
+    return 1 if probs else 0
 
 
 def cmd_fechar(root: Path, cfg: dict, tasks: dict, tid: str, custo: str) -> int:
@@ -862,7 +987,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["status", "plan", "hotspots", "run", "integrar", "log", "brief", "verificar", "fechar",
-                                    "quadro", "decisoes", "proxima", "retro"])
+                                    "quadro", "decisoes", "proxima", "retro", "checar"])
     ap.add_argument("args", nargs="*", help="log: T-NNNN evento nota | brief/verificar/fechar: T-NNNN")
     ap.add_argument("--root", default=".")
     ap.add_argument("--max", type=int, default=0)
@@ -926,8 +1051,13 @@ def main() -> int:
         if a.cmd == "brief":
             return cmd_brief(root, cfg, tasks, tid, a.sessao)
         if a.cmd == "verificar":
-            return cmd_verificar(root, cfg, tasks, tid, a.aceitar, not a.sem_prepare, a.sessao)
+            return cmd_verificar(root, cfg, tasks, tid, a.aceitar, not a.sem_prepare and not a.dry_run, a.sessao, a.dry_run)
         return cmd_fechar(root, cfg, tasks, tid, a.custo)
+    elif a.cmd == "checar":
+        if not a.args:
+            print("uso: harness.py checar T-NNNN [T-NNNN ...]")
+            return 1
+        return cmd_checar(root, cfg, tasks, [x.upper() for x in a.args])
     elif a.cmd == "quadro":
         return cmd_quadro(root, cfg, tasks, a.html)
     elif a.cmd == "decisoes":
