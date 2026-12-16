@@ -202,8 +202,11 @@ def test_ok(output: str, cfg: dict) -> bool:
     return bool(re.search(cfg.get("test_pass_regex", r"(?i)\b0 fail"), output))
 
 
-def _expande(cmd: str) -> str:
-    return re.sub(r"(^|\s)~(?=/)", lambda m: m.group(1) + Path.home().as_posix(), cmd)
+def _expande(cmd: str, cfg: dict | None = None) -> str:
+    cmd = re.sub(r"(^|\s)~(?=/)", lambda m: m.group(1) + Path.home().as_posix(), cmd)
+    # `$G` in a task file is the Godot executable: cfg["godot"], else the first word of test_command
+    g = (cfg or {}).get("godot") or (cfg or {}).get("test_command", "").split(" ")[0]
+    return re.sub(r"\$G\b", lambda m: g, cmd) if g else cmd
 
 
 def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=print) -> list[str]:
@@ -229,7 +232,7 @@ def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=pri
         um(name, cfg["test_command"].format(test=name), None)
     for i, (cmd, teste, esp) in enumerate(t.checks, 1):
         # a Godot test runs through the configured test_command; anything else runs as written
-        c = cfg["test_command"].format(test=teste) if teste else _expande(cmd)
+        c = cfg["test_command"].format(test=teste) if teste else _expande(cmd, cfg)
         um(teste or f"criterio{i}", c, esp)
     return falhas
 
