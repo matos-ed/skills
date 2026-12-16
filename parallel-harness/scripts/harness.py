@@ -253,7 +253,7 @@ def scope_ok(changed: list[str], t: Task, cfg: dict, task_rel: str) -> list[str]
 
 # ------------------------------------------------------------------ run
 
-def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
+def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_cota: bool = False) -> int:
     base = cfg.get("base_branch", "main")
     wt_dir = root / cfg.get("worktrees_dir", ".harness/worktrees")
     run_dir = root / ".harness" / "runs" / time.strftime("%Y%m%d-%H%M%S")
@@ -272,6 +272,15 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
     stopped = 0
     dispatched: set[str] = set()  # a task runs at most once per `run`
     while True:
+        ate = cota_ativa(read_events(root, cfg))
+        if ate and not dry:
+            if not esperar_cota:
+                say(f"Codex sem cota até {ate}; nada despachado (use --esperar-cota para esperar)")
+                return 4
+            falta = _quando(agora(), ate) - time.time() + 60
+            say(f"Codex sem cota até {ate}; esperando {falta / 60:.0f} min")
+            time.sleep(max(falta, 0))
+            continue
         tasks = load_tasks(root, cfg)
         # the ledger wins over the file status: a task waiting at a human gate, owned by a session
         # or blocked is not dispatched again even if its file still says `pronta`
@@ -325,6 +334,15 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
         for tid, (p, wt, br, out) in procs.items():
             p.wait()
             out.close()
+            ate = cota_no_log((run_dir / f"{tid}.log").read_text(encoding="utf-8", errors="replace"), cfg)
+            if ate:
+                # not the task's fault: back to the queue, worktree dropped, no Bloqueios copied
+                sh(["git", "worktree", "remove", "--force", str(wt)], root)
+                sh(["git", "branch", "-D", br], root)
+                log_event(root, cfg, tid, "devolvida", "harness", f"{COTA_NOTA}{ate}; volta à fila sem contar como falha")
+                say(f"{tid}: {COTA_NOTA}{ate}; devolvida à fila")
+                dispatched.discard(tid)
+                continue
             t = parse_task(wt / tasks[tid].path.relative_to(root), cfg)
             t.path = wt / tasks[tid].path.relative_to(root)
             if t.status != "entregue":
@@ -472,6 +490,46 @@ def md_path(root: Path, cfg: dict) -> Path:
 
 def agora() -> str:
     return time.strftime("%Y-%m-%d %H:%M")
+
+
+# ------------------------------------------------------------------ Codex quota (T-0143)
+
+COTA_NOTA = "cota Codex até "
+
+
+def cota_no_log(texto: str, cfg: dict) -> str | None:
+    """HH:MM when the executor's log shows the usage-limit message (+3 h if it gives no time); None otherwise."""
+    if not re.search(cfg.get("cota_regex", r"(?i)hit your usage limit"), texto):
+        return None
+    m = re.search(r"(?i)try again at (\d{1,2}):(\d{2})\s*([AP]M)?", texto)
+    if not m:
+        return time.strftime("%H:%M", time.localtime(time.time() + 3 * 3600))
+    h, mi, ap = int(m.group(1)), int(m.group(2)), (m.group(3) or "").upper()
+    if ap == "PM" and h != 12:
+        h += 12
+    if ap == "AM" and h == 12:
+        h = 0
+    return f"{h:02d}:{mi:02d}"
+
+
+def _quando(ts: str, hhmm: str) -> float:
+    """Epoch of HH:MM at or after the event time `ts` (next day if the hour already passed)."""
+    base = time.mktime(time.strptime(ts, "%Y-%m-%d %H:%M"))
+    alvo = time.mktime(time.strptime(ts[:10] + " " + hhmm, "%Y-%m-%d %H:%M"))
+    return alvo + 86400 if alvo < base - 60 else alvo
+
+
+def cota_ativa(evs: list[dict]) -> str | None:
+    """'HH:MM' of the latest quota note while it is still in the future."""
+    for e in reversed(evs):
+        n = e.get("nota", "")
+        if n.startswith(COTA_NOTA):
+            hhmm = n[len(COTA_NOTA):len(COTA_NOTA) + 5]
+            try:
+                return hhmm if _quando(e["ts"], hhmm) > time.time() else None
+            except ValueError:
+                return None
+    return None
 
 
 def _limpa(s: str) -> str:
@@ -845,6 +903,8 @@ GRUPOS = [("esperando", "Esperando você"), ("rodando", "Rodando"), ("bloqueada"
 def cmd_quadro(root: Path, cfg: dict, tasks: dict, html: bool) -> int:
     evs = read_events(root, cfg)
     est = estados(tasks, evs, cfg)
+    if cota_ativa(evs):
+        print(f"Codex sem cota até {cota_ativa(evs)}")
     for chave, nome in GRUPOS:
         ts = [t for t in tasks.values() if est[t.id]["estado"] == chave]
         print(f"\n{nome} ({len(ts)})")
@@ -932,7 +992,10 @@ def cmd_decisoes(root: Path, cfg: dict, tasks: dict, as_json: bool) -> int:
 
 
 def cmd_proxima(root: Path, cfg: dict, tasks: dict) -> int:
-    est = estados(tasks, read_events(root, cfg), cfg)
+    evs = read_events(root, cfg)
+    est = estados(tasks, evs, cfg)
+    if cota_ativa(evs):
+        print(f"Codex sem cota até {cota_ativa(evs)}: despachar com run --esperar-cota")
     pil = cfg.get("piloto", {})
     ign = set(pil.get("ignorar", []))
     pedem_ok = pil.get("tipos_pedem_ok", {})
@@ -1018,6 +1081,7 @@ def main() -> int:
     ap.add_argument("--sem-prepare", action="store_true")
     ap.add_argument("--html", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--esperar-cota", action="store_true")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     cfg_p = root / ".harness" / "config.json"
@@ -1051,7 +1115,7 @@ def main() -> int:
             n = sum(1 for _ in p.open(encoding="utf-8", errors="replace")) if p.is_file() else 0
             print(f"{len(ids):2d} tarefas  {n:5d} linhas  {f}  {ids}")
     elif a.cmd == "run":
-        return run(root, cfg, a.max or cfg.get("max_parallel", 2), {x for x in a.only.split(",") if x}, a.dry_run)
+        return run(root, cfg, a.max or cfg.get("max_parallel", 2), {x for x in a.only.split(",") if x}, a.dry_run, a.esperar_cota)
     elif a.cmd == "integrar":
         if not a.args:
             print("uso: harness.py integrar T-NNNN")
