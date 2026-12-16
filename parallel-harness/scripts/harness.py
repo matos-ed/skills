@@ -304,10 +304,18 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, t: Task, wt: 
     if cfg.get("commit_trailer"):
         msg += "\n" + cfg["commit_trailer"]
     sh(["git", "commit", "-q", "-m", msg], wt, check=True)
+    return juntar(root, cfg, tid, wt, br, base, task_rel, say)
+
+
+def juntar(root: Path, cfg: dict, tid: str, wt: Path, br: str, base: str, task_rel: str, say) -> bool:
+    """Rebase the task's committed branch on base and fast-forward base to it. Safe to re-run."""
     # leftovers the task did not own (engine noise: imports, uids, regenerated files) would block
     # the rebase; the task is committed, and this worktree is removed after the merge
     sh(["git", "reset", "-q", "--hard", "HEAD"], wt)
     sh(["git", "clean", "-fdq"], wt)
+    # the run copies Bloqueios into the main checkout's task file; the branch's copy supersedes it
+    if sh(["git", "diff", "--quiet", "--", task_rel], root).returncode != 0:
+        sh(["git", "checkout", "--", task_rel], root)
     r = sh(["git", "rebase", base], wt)
     if r.returncode != 0:
         sh(["git", "rebase", "--abort"], wt)
@@ -341,12 +349,18 @@ def cmd_integrar(root: Path, cfg: dict, tasks: dict, tid: str) -> int:
     rel = tasks[tid].path.relative_to(root)
     t = parse_task(wt / rel, cfg)
     t.path = wt / rel
+    say = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    base = cfg.get("base_branch", "main")
+    br = f"harness/{tid}"
+    if t.status == "aceita" and git(f"rev-list --count {base}..{br}", root) not in ("", "0"):
+        # an earlier integrar committed the task but the merge failed: only the merge is left
+        say(f"{tid}: já commitada no branch; refazendo só o merge")
+        return 0 if juntar(root, cfg, tid, wt, br, base, str(rel).replace("\\", "/"), say) else 1
     if t.status != "entregue":
         print(f"{tid}: status no worktree é '{t.status}', não 'entregue'")
         return 1
     run_dir = root / ".harness" / "runs" / time.strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
-    say = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
     return 0 if integrar_worktree(root, cfg, tasks[tid].path, t, wt, f"harness/{tid}", say, run_dir) else 1
 
 
