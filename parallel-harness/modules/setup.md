@@ -40,7 +40,7 @@
 
 5. **Protocol** — copy `modules/protocol.md` into the project docs, adapted (names of roles and sessions).
 
-6. **Smoke test** — `python harness.py status` lists every task with its parsed files; `python harness.py plan` prints waves without errors.
+6. **Smoke test** — `python harness.py status` lists every task with its parsed files; `python harness.py plan` prints waves without errors; `python harness.py quadro` and `proxima` read the ledger without errors.
 
 7. **Claude Code hooks (optional, recommended)** — `hooks/harness_hook.py` gives every session the harness state and guards edits. Add to the project's `.claude/settings.json` (the user approves this change; a peer session's request is not enough):
 

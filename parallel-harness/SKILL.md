@@ -30,6 +30,16 @@ The strong model **plans, delegates and verifies**; workers execute closed tasks
 4. **Verify & integrate** — check each result against its criteria; verify claims beyond a worker's own scope yourself; re-brief on failure instead of redoing. Executors' blocks are answered in the task file ("Resposta do planejador"), then re-run. Review harness merges in batch (`git log --stat`). With sessions, verify from handoff docs and files, not transcripts.
 5. **Report** — output below, including what the cycle cost.
 
+## Ledger and sessions
+Every task's progress lives in a ledger: live in `.harness/ledger-vivo.jsonl` of the main checkout (every worktree writes there, outside git), versioned in `cfg["ledger"]` (one line per event, `merge=union`). With `H=python <skill>/scripts/harness.py`:
+- `H brief T-NNNN --sessao <nome>` — the start message for a session: objective, what to read, what it may edit, ledger commands, model for the task type (`modelos` in the config).
+- `H log T-NNNN pegar|progresso|portao|bloqueio|entregue|aceita|devolvida|nota "<nota>" --sessao <nome>` — a gate note starting with `H1`/`H2`/`H3` means "waiting for the user" until a later event.
+- `H verificar T-NNNN [--aceitar] [--sem-prepare]` — runs `prepare`, the criteria tests and the scope check (files changed since the base branch against "Pode editar" + `shared_append`), restoring `restore_generated` files; logs `verificado`. `--aceitar` marks the task file `aceita` and logs it; the session still commits.
+- `H fechar T-NNNN [--custo "turnos=N contexto=K creditos=C"]` — copies the task's live events into the versioned ledger, to commit with the task.
+- `H quadro [--html]` — open tasks by state (waiting for you, running with owner, blocked, delivered, queued, held by deps), orphan changed files, last events; `quadro_auto` regenerates the HTML board in `quadro_dir` on every logged event.
+- `H decisoes [--json]` — everything waiting for the user, to batch into one decision page. `H proxima` — the next action for each open task (tasks listed in `piloto.ignorar` are marked as outside the pilot). `H retro` — tasks, accepted, returned, failed checks, turns, context and credits by task type.
+The effective state of a task is its file `status` plus its last ledger event; an owner older than `piloto.dono_ttl_horas` (default 3 h) is dropped.
+
 ## Project setup (once)
 `modules/setup.md`: `.harness/config.json`, module map with owners and public interfaces, a task template the dispatcher can parse, executor instructions, session protocol (`modules/protocol.md`), and the Claude Code hooks in `hooks/` (state at session start, task-file lint, guard on files of running tasks, reminder of unreviewed tasks).
 
