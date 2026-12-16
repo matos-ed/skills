@@ -113,8 +113,11 @@ def conflicts(t: Task, others: list[Task]) -> list[str]:
     return [o.id for o in others if any(overlap(x, y) for x in t.files for y in o.files)]
 
 
-def ready(tasks: dict[str, Task]) -> list[Task]:
-    return [t for t in tasks.values() if t.status in READY and all(tasks.get(d) and tasks[d].status in DONE for d in t.deps)]
+def ready(tasks: dict[str, Task], cfg: dict | None = None) -> list[Task]:
+    """Ready to dispatch: status pronta, deps accepted and, when cfg names a dispatch executor, owned by it."""
+    ex = (cfg or {}).get("dispatch_executor", "")
+    return [t for t in tasks.values() if t.status in READY and all(tasks.get(d) and tasks[d].status in DONE for d in t.deps)
+            and (not ex or not t.executor or t.executor.lower().startswith(ex))]
 
 
 def waves(tasks: dict[str, Task]) -> list[list[Task]]:
@@ -191,7 +194,15 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
     dispatched: set[str] = set()  # a task runs at most once per `run`
     while True:
         tasks = load_tasks(root, cfg)
-        cand = [t for t in ready(tasks) if (not only or t.id in only) and t.id not in dispatched]
+        # the ledger wins over the file status: a task waiting at a human gate, owned by a session
+        # or blocked is not dispatched again even if its file still says `pronta`
+        est = estados(tasks, read_events(root, cfg), cfg)
+        cand = [t for t in ready(tasks, cfg) if (not only or t.id in only) and t.id not in dispatched
+                and est[t.id]["estado"] in ("fila", "devolvida")]
+        if only:
+            for tid in sorted(only - {t.id for t in cand} - dispatched):
+                if tid in est and est[tid]["estado"] not in ("fila", "devolvida"):
+                    say(f"{tid}: não despachada (estado no ledger: {est[tid]['estado']})")
         batch: list[Task] = []
         for t in cand:
             if len(batch) < max_n and not conflicts(t, batch):
@@ -214,8 +225,11 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool) -> int:
             for c in cfg.get("prepare", []):
                 sh(c, wt, timeout=1800)
             rel = t.path.relative_to(root).as_posix()
+            # `executor: codex gpt-6.3-astra` in the task picks the model; cfg["modelo_padrao"] otherwise
+            partes = t.executor.split()
+            model = partes[1] if len(partes) > 1 and partes[0].lower() == cfg.get("dispatch_executor", "codex") else cfg.get("modelo_padrao", "")
             cmd = cfg["executor"].format(id=t.id, task_path=rel, effort=cfg.get("effort_map", {}).get(t.esforco, t.esforco),
-                                         run_dir=str(run_dir))
+                                         run_dir=str(run_dir), model=model)
             out = (run_dir / f"{t.id}.log").open("w", encoding="utf-8")
             say(f"{t.id}: executor iniciado em {wt}")
             log_event(root, cfg, t.id, "pegar", cfg.get("executor_name", "executor"), "despachada pelo harness")
@@ -675,8 +689,8 @@ def quadro_html(root: Path, cfg: dict) -> Path:
                 + (f'<div class="n">{_esc(u.get("nota", ""))}</div><div class="m">{_esc(u.get("evento", ""))} · {_esc(u.get("ts", ""))} · {_esc(u.get("sessao", ""))}</div>' if u else "")
                 + (f'<div class="m">{_esc(extra)}</div>' if extra else "") + "</div>")
         secs.append(f'<section><h2>{nome} <small>{len(ts)}</small></h2>{"".join(cards) or "<p class=m>—</p>"}</section>')
-    aceitas = sorted((est[t.id]["ultimo"]["ts"], t) for t in tasks.values()
-                     if est[t.id]["estado"] == "aceita" and est[t.id].get("ultimo"))[-8:][::-1]
+    aceitas = sorted(((est[t.id]["ultimo"]["ts"], t) for t in tasks.values()
+                      if est[t.id]["estado"] == "aceita" and est[t.id].get("ultimo")), key=lambda x: (x[0], x[1].id))[-8:][::-1]
     secs.append('<section><h2>Aceitas recentes</h2>' + "".join(
         f'<div class="c"><b>{t.id}</b> <span class="m">{_esc(ts)}</span><div class="t">{_esc(t.titulo)}</div></div>' for ts, t in aceitas) + "</section>")
     page = f"""<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Esteira de tarefas</title>
