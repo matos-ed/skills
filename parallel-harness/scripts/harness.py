@@ -174,8 +174,19 @@ def waves(tasks: dict[str, Task]) -> list[list[Task]]:
 # ------------------------------------------------------------------ shell
 
 def sh(cmd: str | list, cwd: Path, check=False, timeout=None) -> subprocess.CompletedProcess:
-    r = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout)
+    p = subprocess.Popen(cmd, cwd=cwd, shell=isinstance(cmd, str), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, encoding="utf-8", errors="replace")
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # the shell dies with p.kill(), its children (Godot) do not: kill the tree
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            p.kill()
+        p.communicate()
+        raise
+    r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
     if check and r.returncode != 0:
         raise RuntimeError(f"{cmd}\n{r.stdout}\n{r.stderr}")
     return r
@@ -223,8 +234,13 @@ def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=pri
     return falhas
 
 
+def relatorio(f: str, cfg: dict) -> bool:
+    """A versioned report that tests rewrite (`relatorios_gerados`): it goes in the task's commit."""
+    return any(fnmatch.fnmatch(f, g) for g in cfg.get("relatorios_gerados", []))
+
+
 def scope_ok(changed: list[str], t: Task, cfg: dict, task_rel: str) -> list[str]:
-    ign = cfg.get("scope_ignore", [])
+    ign = cfg.get("scope_ignore", []) + cfg.get("relatorios_gerados", [])
     allowed = t.files + [task_rel]
     bad = []
     for f in changed:
@@ -363,6 +379,9 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, t: Task, wt: 
         src = re.sub(r"\.(uid|import)$", "", f)
         if f not in keep and any(overlap(f, a) or overlap(src, a) for a in allowed):
             keep.append(f)
+    # reports the criteria just rewrote describe the code being committed: keep them (T-0137)
+    depois = [l[3:].strip().strip('"').split(" -> ")[-1] for l in sh(["git", "status", "--porcelain", "-uall"], wt).stdout.splitlines()]
+    keep += [f for f in depois if relatorio(f, cfg) and f not in keep]
     sh(["git", "add", "--", *keep], wt)
     msg = cfg.get("commit_template", "feat: {titulo} ({id})\n").format(id=tid, titulo=t.titulo, executor_name=cfg.get("executor_name", "executor"))
     if cfg.get("commit_trailer"):
