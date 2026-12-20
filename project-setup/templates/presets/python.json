@@ -1,0 +1,18 @@
+{
+  "domainPaths": ["src"],
+  "format": null,
+  "services": [
+    { "name": "postgres", "env": "DATABASE_URL", "default": "postgres://localhost:5432/app", "probe": null, "timeoutSec": 30, "retries": 5 }
+  ],
+  "gate": {
+    "fullRunTriggers": ["pyproject.toml", "requirements.txt", "uv.lock", "poetry.lock"],
+    "steps": [
+      { "name": "brain", "run": "@brain-check" },
+      { "name": "tokens", "run": "@tokens" },
+      { "name": "lint", "run": "ruff check ." },
+      { "name": "types", "run": "mypy src" },
+      { "name": "test", "run": "pytest -q", "affected": "pytest -q --testmon", "cache": false, "requires": ["postgres"] }
+    ],
+    "evals": []
+  }
+}

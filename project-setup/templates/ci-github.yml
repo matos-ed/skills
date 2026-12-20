@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # services:        # add postgres/redis here when the gate's steps require them
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # brain check --since and affected tests need history
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # <install dependencies, e.g. pnpm/action-setup + pnpm install --frozen-lockfile>
+      # A force-push leaves `before` unreachable: fall back to the previous commit instead of failing.
+      - name: Brain check
+        env:
+          BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ] && ! echo "$BASE" | grep -qE '^0+$' && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git rev-parse HEAD~1)
+          fi
+          node tools/project-setup/brain.mjs check --since "$BASE"
+      # <lint, typecheck, test steps of the project, or the gate itself>

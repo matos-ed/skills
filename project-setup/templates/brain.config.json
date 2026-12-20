@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "language": "en",
+  "paths": { "brain": "docs/brain", "nodes": "docs/brain/nodes", "ledger": "docs/ledger" },
+  "modules": { "core": "Core", "orders": "Orders" },
+  "prefixPattern": "^[A-Z]{3}$",
+  "sections": {
+    "rules": "Rules",
+    "integrations": "Integrations",
+    "divergences": "Divergences and open questions",
+    "history": "History"
+  },
+  "waiver": "Brain: n/a",
+  "anchorMode": "substring",
+  "budgets": {
+    "charsPerToken": 3.4,
+    "node": 1300,
+    "index": 2000,
+    "files": { "CLAUDE.md": 2500, "docs/ledger/STATUS.md": 1500 }
+  },
+  "domainPaths": ["src"],
+  "format": null,
+  "tokens": {
+    "typical": ["CLAUDE.md", "docs/brain/INDEX.md", "@largestNodes:2", "docs/ledger/STATUS.md", "@largestPhase"],
+    "naive": ["CLAUDE.md", "docs/SPEC.md", "docs/ROADMAP.md"]
+  },
+  "services": [],
+  "gate": {
+    "fullRunTriggers": [],
+    "steps": [
+      { "name": "brain", "run": "@brain-check" },
+      { "name": "tokens", "run": "@tokens" }
+    ],
+    "evals": []
+  }
+}

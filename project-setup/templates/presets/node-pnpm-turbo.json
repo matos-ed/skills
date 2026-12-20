@@ -1,0 +1,26 @@
+{
+  "domainPaths": ["packages/core/src"],
+  "format": "pnpm prettier --write docs/brain/INDEX.md docs/brain/graph.json docs/brain/tokens.json",
+  "services": [
+    { "name": "postgres", "env": "DATABASE_URL", "default": "postgres://localhost:5432/app", "probe": null, "timeoutSec": 30, "retries": 5 }
+  ],
+  "gate": {
+    "fullRunTriggers": ["pnpm-lock.yaml", "turbo.json", "tsconfig.base.json", "package.json"],
+    "steps": [
+      { "name": "format", "run": "pnpm prettier --check . --end-of-line auto" },
+      { "name": "brain", "run": "@brain-check" },
+      { "name": "tokens", "run": "@tokens" },
+      { "name": "static", "run": "pnpm turbo run typecheck lint" },
+      {
+        "name": "test",
+        "run": "pnpm turbo run test --force",
+        "affected": "pnpm turbo run test --force --affected",
+        "env": { "TURBO_SCM_BASE": "{base}" },
+        "cache": false,
+        "requires": ["postgres"]
+      },
+      { "name": "build", "run": "pnpm turbo run build", "optional": "skip-build" }
+    ],
+    "evals": []
+  }
+}
