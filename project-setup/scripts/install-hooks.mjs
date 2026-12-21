@@ -1,6 +1,7 @@
 // project-setup v0.2.0
 // Installs the brain hooks of this clone. Dry run by default; --apply writes.
-//   git     core.hooksPath -> <this folder>/hooks (commit-msg), LF line endings, executable bit
+//   git     core.hooksPath -> <this folder>/hooks (commit-msg), LF line endings (sh scripts and
+//           generated brain files), executable bit
 //   claude  .claude/settings.json: SessionStart prints the brain session text
 //   codex   .codex/hooks.json: the same, generated per clone (absolute path), kept out of git
 // Merges are idempotent and keep every hook that is already there. A core.hooksPath that is
@@ -60,9 +61,15 @@ export function codexEntry(config, root) {
   };
 }
 
-/** .gitattributes lines for a scripts folder (templates/gitattributes-snippet). */
-export function gitattributesLines(dir) {
-  return [`${dir}/hooks/commit-msg text eol=lf`, `${dir}/hooks/*.sh text eol=lf`, `${dir}/bin/brain text eol=lf`, `${dir}/**/*.cmd text eol=crlf`];
+/**
+ * .gitattributes lines (templates/gitattributes-snippet): the sh scripts of a scripts folder and,
+ * with a config, the generated brain files. `build` writes those in LF; without the rule a clone
+ * with core.autocrlf=true shows them as modified after every build, with an empty diff.
+ */
+export function gitattributesLines(dir, config = null) {
+  const lines = [`${dir}/hooks/commit-msg text eol=lf`, `${dir}/hooks/*.sh text eol=lf`, `${dir}/bin/brain text eol=lf`, `${dir}/**/*.cmd text eol=crlf`];
+  if (config) for (const f of [config.indexFile, config.graphMdFile, config.graphFile, config.tokensFile]) lines.push(`${f} text eol=lf`);
+  return lines;
 }
 
 /**
@@ -130,7 +137,7 @@ export function installHooks(root, config, { apply = false, targets = null, scri
     add('session', config.sessionFile, done('changed', 'change'), done('created from the config', 'would create from the config'));
   }
 
-  if (picked.includes('git')) installGit(root, { rel, hooksRel, apply, add, done });
+  if (picked.includes('git')) installGit(root, config, { rel, hooksRel, apply, add, done });
   if (picked.includes('claude')) {
     installJson(root, '.claude/settings.json', claudeEntry(config), { target: 'claude', apply, add, done });
   }
@@ -176,7 +183,7 @@ export function hooksPathScope(root) {
   return value ? { scope: 'global', value } : { scope: null, value: null };
 }
 
-function installGit(root, { rel, hooksRel, apply, add, done }) {
+function installGit(root, config, { rel, hooksRel, apply, add, done }) {
   if (gitTry(root, ['rev-parse', '--git-dir']) === null) {
     add('git', 'core.hooksPath', 'manual', 'not a git repository: run git init, then this installer again');
     return;
@@ -187,15 +194,16 @@ function installGit(root, { rel, hooksRel, apply, add, done }) {
     return;
   }
 
-  // 1. LF line endings: a CRLF sh script does not run.
+  // 1. LF line endings: a CRLF sh script does not run, and the generated brain files are written
+  //    in LF (a CRLF checkout of them shows up as modified after every build).
   const attrsAbs = join(root, '.gitattributes');
   const attrs = existsSync(attrsAbs) ? readFileSync(attrsAbs, 'utf8') : '';
   const have = new Set(attrs.split(/\r?\n/).map((l) => l.trim()));
-  const missing = gitattributesLines(rel).filter((l) => !have.has(l));
+  const missing = gitattributesLines(rel, config).filter((l) => !have.has(l));
   if (missing.length === 0) add('git', '.gitattributes', 'ok', 'line-ending rules present');
   else {
     if (apply) writeText(attrsAbs, `${attrs}${attrs === '' || attrs.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`);
-    add('git', '.gitattributes', done('changed', 'change'), done(`added ${missing.length} line-ending rule(s)`, `would add ${missing.length} line-ending rule(s) (LF for the sh scripts)`));
+    add('git', '.gitattributes', done('changed', 'change'), done(`added ${missing.length} line-ending rule(s)`, `would add ${missing.length} line-ending rule(s) (LF for the sh scripts and the generated brain files)`));
   }
   for (const f of [hook, `${hooksRel}/find-node.sh`, `${rel}/bin/brain`]) {
     const abs = join(root, f);
@@ -205,6 +213,21 @@ function installGit(root, { rel, hooksRel, apply, add, done }) {
       if (apply) writeText(abs, text.replace(/\r\n?/g, '\n'));
       add('git', f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
     }
+  }
+  // The generated files of a checkout made before the rule are still CRLF. Git recorded their
+  // size, so the first LF build would show them as modified with an empty diff: convert them now
+  // and, when the content is what the index already holds, refresh the index entry (stat only).
+  for (const f of [config.indexFile, config.graphMdFile, config.graphFile, config.tokensFile]) {
+    const abs = join(root, f);
+    if (!existsSync(abs)) continue;
+    const text = readFileSync(abs, 'utf8');
+    if (!text.includes('\r')) continue;
+    if (apply) {
+      writeText(abs, text.replace(/\r\n?/g, '\n'));
+      const tracked = gitTry(root, ['ls-files', '--error-unmatch', '--', f]) !== null;
+      if (tracked && gitTry(root, ['diff', '--quiet', '--', f]) !== null) gitTry(root, ['add', '--', f]);
+    }
+    add('git', f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
   }
 
   // 2. Executable bit (git ignores a hook that is not executable on Linux/macOS).

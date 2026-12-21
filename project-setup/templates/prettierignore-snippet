@@ -4,3 +4,8 @@ docs/brain/GRAPH.md
 docs/brain/graph.json
 docs/brain/tokens.json
 .gate/
+# project-setup: copies that are not edited in the project (a formatter would change the scripts, and the
+# sha of the brain skill copies, which `brain.mjs check` then reports as SKILL_COPY_EDITED)
+tools/project-setup/
+.claude/skills/brain/
+.agents/skills/brain/

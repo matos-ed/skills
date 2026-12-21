@@ -34,7 +34,7 @@ Name the test that proves a rule after the rule: `[ORD-001] rejects an empty ord
 
 ## Formatting generated files
 
-Put `INDEX.md`, `GRAPH.md`, `graph.json`, `tokens.json` in the formatter ignore (`templates/prettierignore-snippet`) and leave `format` null. `format` is only for formatters that leave INDEX.md byte-identical: `check` compares INDEX textually (graph.json is compared semantically).
+Put `INDEX.md`, `GRAPH.md`, `graph.json`, `tokens.json` in the formatter ignore (`templates/prettierignore-snippet`) and leave `format` null. The snippet also ignores `tools/project-setup/` (a copy, not edited in the project) and the brain skill copies (`.claude/skills/brain/`, `.agents/skills/brain/`: formatting them changes their sha and `check` warns `SKILL_COPY_EDITED`). `format` is only for formatters that leave INDEX.md byte-identical: `check` compares INDEX textually (graph.json is compared semantically).
 
 ## Summary output
 
