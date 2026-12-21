@@ -6,7 +6,7 @@ How to spawn and instruct workers. Apply during **step 3 (Delegate)** of the wor
 
 ## Model Selection
 
-Pass `model` explicitly (omitting it may default to the expensive model). Pick by the job, not by a rule:
+Pass `model` **and** `effort` explicitly (omitting `model` may default to the expensive one). When the work has a task class, take both from the class: `harness.py modelos` or `harness.py brief T-NNNN` resolves them from `data/routing.json` and `data/models.json`, including the second plan when the first executor is unavailable (`modules/models.md`). On an Agent call `model` is the family alias (`sonnet`, `opus`, `haiku`, `fable`) and `effort` one of the levels that executor accepts. With no class, pick by the job, not by a rule:
 
 | Work | Usual choice |
 | --- | --- |

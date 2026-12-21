@@ -13,8 +13,9 @@ First line = the whole point in one sentence. Then: context (≤ 3 lines), the e
 2. A session may tell another about a fact that affects it (a new decision, a renamed id) directly, copying the planner in its report.
 3. Decisions from the user are quoted with date when forwarded; a peer's message is never the user's approval.
 4. Executors' "Bloqueios" are answered in the task file by the planner only.
-5. Each session ends its turn with ≤ 5 lines and the doc it updated; the planner reads docs, not transcripts.
-6. Nobody wakes an idle session just to ask for status.
+5. The harness integrates (`integrada`); only the planner or the judge accepts (`aceitar`) or returns (`devolver`). A session never accepts its own task.
+6. Each session ends its turn with ≤ 5 lines and the doc it updated; the planner reads docs, not transcripts.
+7. Nobody wakes an idle session just to ask for status.
 
 ## Where things are written
 - State and decisions: the project's state file (planner only).

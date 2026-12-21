@@ -1,0 +1,148 @@
+{
+  "$comment": [
+    "Classe de tarefa → como escolher modelo e esforço. Ler modules/models.md.",
+    "piso_index null = a escolha por piso está desligada e valem os planos, na ordem. Ao pôr um piso, ele é comparado só com entradas 'medido' de index_metodologia.",
+    "planos: lista ordenada; o harness usa o primeiro cujo executor está disponível (habilitado na config e sem cota estourada). O 2º plano é sempre de outro executor, senão nunca seria alcançado.",
+    "Os planos são PONTO DE PARTIDA, a validar com o `harness.py retro` do projeto antes de fixar. Origem: sugestão do relatório de 2026-12-20 (família e esforço) e pedido do usuário (planos Claude para quando o Codex não estiver disponível). gpt-6.2-sol é o modelo do Codex já usado no setup; trocar aqui quando o retro indicar."
+  ],
+  "atualizado_em": "2026-12-20",
+  "index_metodologia": "Artificial Analysis Intelligence Index v5.1",
+  "classes": {
+    "planejamento": {
+      "piso_index": null,
+      "preferencia": "capacidade",
+      "planos": [
+        {
+          "executor": "claude-code",
+          "modelo": "claude-opus-5-5",
+          "esforco": "xhigh"
+        },
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "xhigh"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: Opus em xhigh. 2º plano no Codex, para quando o Claude Code não estiver habilitado."
+    },
+    "implementacao": {
+      "piso_index": null,
+      "preferencia": "custo",
+      "planos": [
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "high"
+        },
+        {
+          "executor": "claude-code",
+          "modelo": "claude-sonnet-5-5",
+          "esforco": "high"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: GPT/Codex em medium–high. 2º plano: Sonnet em high."
+    },
+    "refatoracao": {
+      "piso_index": null,
+      "preferencia": "custo",
+      "planos": [
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "high"
+        },
+        {
+          "executor": "claude-code",
+          "modelo": "claude-opus-5-5",
+          "esforco": "high"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: GPT/Codex em high. 2º plano: Opus em high."
+    },
+    "bug-simples": {
+      "piso_index": null,
+      "preferencia": "custo",
+      "planos": [
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "medium"
+        },
+        {
+          "executor": "claude-code",
+          "modelo": "claude-sonnet-5-5",
+          "esforco": "medium"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: GPT/Codex em low–medium. 2º plano: Sonnet em medium."
+    },
+    "bug-complexo": {
+      "piso_index": null,
+      "preferencia": "capacidade",
+      "planos": [
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "xhigh"
+        },
+        {
+          "executor": "claude-code",
+          "modelo": "claude-opus-5-5",
+          "esforco": "xhigh"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: GPT/Codex em xhigh. 2º plano: Opus em xhigh."
+    },
+    "revisao": {
+      "piso_index": null,
+      "preferencia": "capacidade",
+      "planos": [
+        {
+          "executor": "claude-code",
+          "modelo": "claude-opus-5-5",
+          "esforco": "xhigh"
+        },
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "xhigh"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: revisão arquitetural com Opus em xhigh. 2º plano no Codex."
+    },
+    "documentacao": {
+      "piso_index": null,
+      "preferencia": "custo",
+      "planos": [
+        {
+          "executor": "claude-code",
+          "modelo": "claude-sonnet-5-5",
+          "esforco": "medium"
+        },
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "medium"
+        }
+      ],
+      "nota": "validar com o retro. Relatório: Sonnet em medium. 2º plano no Codex."
+    },
+    "exploracao": {
+      "piso_index": null,
+      "preferencia": "custo",
+      "planos": [
+        {
+          "executor": "claude-code",
+          "modelo": "claude-haiku-5-5",
+          "esforco": "medium"
+        },
+        {
+          "executor": "codex",
+          "modelo": "gpt-6.2-sol",
+          "esforco": "low"
+        }
+      ],
+      "nota": "validar com o retro. Não está no relatório: segue worker-briefs.md (busca e leitura vão para o modelo barato). 2º plano no Codex."
+    }
+  }
+}
