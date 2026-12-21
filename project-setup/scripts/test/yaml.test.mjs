@@ -1,4 +1,4 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseYaml, YamlError } from '../lib/yaml.mjs';

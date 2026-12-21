@@ -1,4 +1,14 @@
 {
+  "commands": {
+    "build": "sh tools/project-setup/bin/brain build",
+    "check": "sh tools/project-setup/bin/brain check",
+    "where": "sh tools/project-setup/bin/brain where",
+    "stale": "sh tools/project-setup/bin/brain stale",
+    "impact": "sh tools/project-setup/bin/brain impact",
+    "gate": "sh tools/project-setup/bin/brain gate",
+    "tokens": "sh tools/project-setup/bin/brain tokens"
+  },
+  "tests": { "patterns": ["tests/**/*.py", "**/test_*.py", "**/*_test.py"] },
   "domainPaths": ["src"],
   "format": null,
   "services": [

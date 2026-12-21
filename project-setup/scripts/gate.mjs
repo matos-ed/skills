@@ -1,12 +1,13 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 // End-of-phase gate: runs the configured steps, logs to .gate/logs, prints a summary only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runCheck } from './lib/check.mjs';
-import { EXIT, parseArgs, UsageError } from './lib/cli.mjs';
-import { ConfigError, findRoot, loadConfig } from './lib/config.mjs';
+import { EXIT, parseArgs, runCli, UsageError } from './lib/cli.mjs';
+import { findRoot, loadConfig } from './lib/config.mjs';
 import { VERSION, writeJsonSorted } from './lib/fsutil.mjs';
-import { changedFiles, isNullRef, waiverUsed } from './lib/git.mjs';
+import { changedFiles, isNullRef } from './lib/git.mjs';
+import { hasWaiver, waiversSince } from './lib/waiver.mjs';
 import {
   anyMatch, checkService, evaluateReport, isMain, ledgerEntry, localDate, readPhaseBase,
   runLogged, seconds, shortHead, substitute, tailLines, phaseNumber,
@@ -205,14 +206,19 @@ export async function runGate(root, config, flags, argv = []) {
   const commit = shortHead(root);
   const date = localDate();
   const command = ['gate.mjs', ...argv].join(' ');
-  let used = false;
+  // Commits of the range that carry the waiver trailer (each covers only its own files).
+  let waived = [];
   if (effBase) {
-    try { used = !!waiverUsed(root, effBase, config.waiver); } catch { used = false; }
+    try {
+      waived = waiversSince(root, effBase, config.waiver)
+        .filter((c) => hasWaiver(c.waiver))
+        .map((c) => ({ commit: c.sha.slice(0, 7), global: c.waiver.global, nodes: [...c.waiver.nodes].sort() }));
+    } catch { waived = []; }
   }
   const report = {
     date, commit, base: effBase, command, ok: !failed, totalMs,
     steps: results, evals: evalResults,
-    waiver: { used, range: effBase ? `${effBase}..HEAD` : null },
+    waiver: { used: waived.length > 0, range: effBase ? `${effBase}..HEAD` : null, commits: waived },
   };
   writeJsonSorted(join(gateDir, 'report.json'), report);
   return { report, failed, notes, full };
@@ -262,14 +268,4 @@ async function main(argv) {
   return result.failed ? EXIT.FAIL : EXIT.OK;
 }
 
-if (isMain(import.meta.url)) {
-  try {
-    process.exitCode = await main(process.argv.slice(2));
-  } catch (err) {
-    if (err instanceof UsageError || err instanceof ConfigError) {
-      console.error(`error: ${err.message}`);
-      if (err instanceof UsageError) console.error(USAGE);
-      process.exitCode = EXIT.USAGE;
-    } else throw err;
-  }
-}
+if (isMain(import.meta.url)) await runCli(main, USAGE);

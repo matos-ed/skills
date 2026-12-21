@@ -5,7 +5,7 @@ Cheap checks always, expensive checks once per phase. Full details: the `project
 | Layer | When | Command |
 |---|---|---|
 | T0 | mini-task | none, or the touched file's test |
-| T1 | commit | `<pkg> brain:check` + affected typecheck/lint/tests |
+| T1 | commit | the `commit-msg` hook (brain check of the commit) + `<pkg> brain:check` + affected typecheck/lint/tests |
 | T2 | **end of phase** | `<pkg> gate --phase Fxx` (paste the printed entry in the ledger) |
 | T3 | acceptance | `<pkg> gate --evals` + manual checks as `acceptance` entries |
 
@@ -17,6 +17,10 @@ Cheap checks always, expensive checks once per phase. Full details: the `project
 - Integration steps use `cache: false` and check required services first (`services` in the config).
 - Evals (`gate.evals`) run when matching paths changed or with `--evals`, under `maxTokens`/`maxCostUsd` ceilings; the command writes the JSON report to `{report}`.
 
+## Rule ids in test names
+
+Name the test after the rule it proves: `[ORD-001] rejects an empty order`. `brain where <file>` then lists the tests of each rule in that file, and `brain check` reports how many active rules are cited in tests.
+
 ## Local services
 
 | Service | Variable | Default | How to start |
@@ -25,4 +29,4 @@ Cheap checks always, expensive checks once per phase. Full details: the `project
 
 ## CI
 
-`.github/workflows/ci.yml` runs the same checks; `brain check --since` needs `fetch-depth: 0`.
+`.github/workflows/ci.yml` runs the same checks; `brain check --since` needs `fetch-depth: 0`. CI is the final net for commits the local hook did not see (merges, rebases, `--no-verify`).

@@ -8,6 +8,7 @@ emits: []
 code: [<path/to/source.ext>]
 tests: [<path/to/test.ext>]
 spec: ['<section>']
+# verified: <short sha>   (optional: commit at which every rule was last confirmed against the code)
 ---
 ## Rules
 

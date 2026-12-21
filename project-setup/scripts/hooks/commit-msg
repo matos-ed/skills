@@ -1,0 +1,46 @@
+#!/bin/sh
+# project-setup v0.2.0
+# git commit-msg hook: runs `brain.mjs check --staged` on what the commit records (the index git
+# hands to hooks, so `commit -a`, `commit <paths>`, aliases and editor commits are all covered) and
+# on the final message, where the waiver trailer lives.
+# Scope (modules/hooks.md): plain `git commit`. Merges, cherry-pick, revert, rebase and am are
+# skipped here and left to CI (`check --since`), like `--no-verify`. `--amend` is compared with
+# HEAD, so only the amended delta is checked.
+# It blocks ONLY when the check ran and found problems: exit code 1 plus its "brain:check failed"
+# summary. Anything else (node missing, usage/config error = 2, unexpected failure = 3, a script
+# that does not even load) lets the commit through with a warning: a broken tool must not stop work.
+MSG_FILE=$1
+GIT_DIR_NOW=$(git rev-parse --git-dir 2>/dev/null) || exit 0
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+  [ -e "$GIT_DIR_NOW/$state" ] && exit 0
+done
+
+HOOKS=$(cd "$(dirname "$0")" && pwd)
+# C:/... instead of /c/...: a Windows node does not understand MSYS paths.
+if command -v cygpath >/dev/null 2>&1; then HOOKS=$(cygpath -m "$HOOKS"); fi
+NODE=
+if [ -f "$HOOKS/find-node.sh" ]; then
+  . "$HOOKS/find-node.sh"
+else
+  echo "brain hook: $HOOKS/find-node.sh is missing (incomplete copy of the scripts), so node was not looked for." >&2
+fi
+if [ -z "$NODE" ]; then
+  echo "brain hook: node not found, this commit was NOT checked; CI still checks it (see $HOOKS/find-node.sh)." >&2
+  exit 0
+fi
+
+OUT=$("$NODE" "$HOOKS/../brain.mjs" check --staged --quiet --message-file "$MSG_FILE" 2>&1)
+STATUS=$?
+[ -n "$OUT" ] && printf '%s\n' "$OUT" >&2
+if [ "$STATUS" -eq 1 ]; then
+  case "$OUT" in
+    *"brain:check failed"*)
+      echo "brain hook: commit blocked. Update the node (and stage it with INDEX/graph), or add the waiver trailer on its own line." >&2
+      exit 1
+      ;;
+  esac
+fi
+if [ "$STATUS" -ne 0 ]; then
+  echo "brain hook: the check could not run (exit $STATUS), so this commit was NOT checked and was not blocked; CI still checks it. Report the error above." >&2
+fi
+exit 0

@@ -18,6 +18,12 @@ Title, then `Base: <sha>` (HEAD when the phase opens; `gate --phase` reads it fo
 
 `plan`, `code` (one step/commit, with hash), `test` (gate or eval run; the gate prints the entry localized: en `test`/Summary/Evidence, pt-BR `teste`/Resumo/Evidência), `acceptance` (one per criterion), `blocker`, `unblock`, `decision`, `correction` (cites the wrong entry id), `audit`.
 
+## Keep entries short
+
+An entry has **at most 3 lines of summary and 3 lines of evidence**. The summary says what changed and the result; the evidence is a pointer (commit hash, PR, command with its one-line result, `.gate/report.json`), never pasted output. Detail belongs where it is kept alive: the code, the node History, an ADR, or the project's README. A long entry is paid by every agent that opens the phase file; `STATUS.md` has its own token budget (`budgets.files`).
+
+Roadmap and pending work live here (the "Pending code" list at the top of the phase file and the STATUS row), not in the brain's Divergences.
+
 ## Rules
 
 1. Append-only log. Never edit or delete old entries; add a `correction`. The top of the phase file (state, criteria, pending) may be updated.
@@ -25,7 +31,8 @@ Title, then `Base: <sha>` (HEAD when the phase opens; `gate --phase` reads it fo
 3. A criterion becomes done only citing the entry id with evidence.
 4. Absolute dates (`YYYY-MM-DD`). No secrets in the ledger.
 5. Close a phase with: the pasted gate entry, `acceptance` entries, a final entry listing brain nodes changed (`brain.mjs touched --since <Base>`) and the judge verdict.
+6. Format, states and the full workflow for the project: `templates/ledger-README.md` (copied to `docs/ledger/README.md`).
 
 ## Handoff
 
-On close, write a short handoff (changes, nodes touched, gate/judge result) and start the next phase from clean context. Task-level ledgers from `parallel-harness` can be summarized into `code` entries; they are not a substitute for the phase ledger.
+On close, write a short handoff (changes, nodes touched, gate/judge result) and start the next phase from clean context. Task-level ledgers from `parallel-harness` (if installed) can be summarized into `code` entries; they are not a substitute for the phase ledger.

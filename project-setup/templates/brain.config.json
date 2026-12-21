@@ -1,6 +1,7 @@
 {
   "version": 1,
   "language": "en",
+  "project": "<Project name>",
   "paths": { "brain": "docs/brain", "nodes": "docs/brain/nodes", "ledger": "docs/ledger" },
   "modules": { "core": "Core", "orders": "Orders" },
   "prefixPattern": "^[A-Z]{3}$",
@@ -12,10 +13,24 @@
   },
   "waiver": "Brain: n/a",
   "anchorMode": "substring",
+  "commands": {
+    "build": "node tools/project-setup/brain.mjs build",
+    "check": "node tools/project-setup/brain.mjs check",
+    "where": "node tools/project-setup/brain.mjs where",
+    "stale": "node tools/project-setup/brain.mjs stale",
+    "impact": "node tools/project-setup/brain.mjs impact",
+    "gate": "node tools/project-setup/gate.mjs",
+    "tokens": "node tools/project-setup/tokens.mjs"
+  },
+  "index": { "mermaid": "overview" },
+  "tests": { "patterns": ["**/*.test.*", "**/*.spec.*"] },
+  "impact": { "hubs": [] },
   "budgets": {
     "charsPerToken": 3.4,
     "node": 1300,
     "index": 2000,
+    "typical": 12000,
+    "divergences": 5,
     "files": { "CLAUDE.md": 2500, "docs/ledger/STATUS.md": 1500 }
   },
   "domainPaths": ["src"],

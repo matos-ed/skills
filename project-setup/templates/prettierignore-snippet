@@ -1,5 +1,6 @@
 # project-setup: generated files (formatting them would make `brain.mjs check` report them as stale)
 docs/brain/INDEX.md
+docs/brain/GRAPH.md
 docs/brain/graph.json
 docs/brain/tokens.json
 .gate/

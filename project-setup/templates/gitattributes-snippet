@@ -1,0 +1,4 @@
+tools/project-setup/hooks/commit-msg text eol=lf
+tools/project-setup/hooks/*.sh text eol=lf
+tools/project-setup/bin/brain text eol=lf
+tools/project-setup/**/*.cmd text eol=crlf

@@ -1,0 +1,26 @@
+#!/bin/sh
+# project-setup v0.2.0
+# Launcher for projects without a package.json (Python, Go...) or with node off PATH:
+#   sh tools/project-setup/bin/brain <command> [args]
+# `gate`, `tokens`, `install-hooks` and `install-skill` run their own script; anything else goes to
+# brain.mjs (build, check, where, stale, impact, touched, version).
+BASE=$(cd "$(dirname "$0")/.." && pwd)
+if command -v cygpath >/dev/null 2>&1; then BASE=$(cygpath -m "$BASE"); fi
+NODE=
+if [ -f "$BASE/hooks/find-node.sh" ]; then
+  . "$BASE/hooks/find-node.sh"
+else
+  echo "brain: $BASE/hooks/find-node.sh is missing (incomplete copy of the scripts)." >&2
+fi
+if [ -z "$NODE" ]; then
+  echo "brain: node not found (Node >= 18 is required; see $BASE/hooks/find-node.sh)." >&2
+  exit 127
+fi
+case "$1" in
+  gate | tokens | install-hooks | install-skill)
+    SCRIPT=$1
+    shift
+    exec "$NODE" "$BASE/$SCRIPT.mjs" "$@"
+    ;;
+  *) exec "$NODE" "$BASE/brain.mjs" "$@" ;;
+esac

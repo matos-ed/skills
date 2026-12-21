@@ -1,4 +1,14 @@
 {
+  "commands": {
+    "build": "pnpm brain:build",
+    "check": "pnpm brain:check",
+    "where": "pnpm brain:where",
+    "stale": "pnpm brain:stale",
+    "impact": "pnpm brain:impact",
+    "gate": "pnpm gate",
+    "tokens": "pnpm tokens"
+  },
+  "tests": { "patterns": ["**/*.test.ts", "**/*.test.tsx"] },
   "domainPaths": ["packages/core/src"],
   "format": "pnpm prettier --write docs/brain/INDEX.md docs/brain/graph.json docs/brain/tokens.json",
   "services": [

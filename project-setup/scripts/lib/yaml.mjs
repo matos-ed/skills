@@ -1,4 +1,4 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 // YAML subset: `key: scalar`, `key: [a, 'b', "c"]`, `key:` + `- item` lines, `#` comments, `[]`.
 
 export class YamlError extends Error {
