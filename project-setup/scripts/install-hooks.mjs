@@ -214,20 +214,28 @@ function installGit(root, config, { rel, hooksRel, apply, add, done }) {
       add('git', f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
     }
   }
-  // The generated files of a checkout made before the rule are still CRLF. Git recorded their
-  // size, so the first LF build would show them as modified with an empty diff: convert them now
-  // and, when the content is what the index already holds, refresh the index entry (stat only).
+  // The generated files of a checkout made before the rule may still be CRLF, and even when they
+  // are LF already (a build ran before the rule, or the rule came in a pull) the index keeps the
+  // size of the CRLF checkout: git then shows them as modified with an empty diff after every
+  // build. Convert them to LF and, when the content is what the index holds, re-insert the same
+  // blob with `update-index --cacheinfo` (zeroed stat, so git compares content again). The index
+  // only ever gets back the blob it already had: a real edit of the user is never staged.
   for (const f of [config.indexFile, config.graphMdFile, config.graphFile, config.tokensFile]) {
     const abs = join(root, f);
     if (!existsSync(abs)) continue;
     const text = readFileSync(abs, 'utf8');
-    if (!text.includes('\r')) continue;
-    if (apply) {
-      writeText(abs, text.replace(/\r\n?/g, '\n'));
-      const tracked = gitTry(root, ['ls-files', '--error-unmatch', '--', f]) !== null;
-      if (tracked && gitTry(root, ['diff', '--quiet', '--', f]) !== null) gitTry(root, ['add', '--', f]);
-    }
-    add('git', f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
+    const crlf = text.includes('\r');
+    if (crlf && apply) writeText(abs, text.replace(/\r\n?/g, '\n'));
+    const entry = gitTry(root, ['ls-files', '-s', '--', f]);
+    const m = entry && /^(\d{6}) ([0-9a-f]{40,64}) 0\t/.exec(entry);
+    // stat-dirty (diff-files sees a change) but same content (diff does not): only the stat is stale
+    const staleStat = m && gitTry(root, ['diff-files', '--quiet', '--', f]) === null && gitTry(root, ['diff', '--quiet', '--', f]) !== null;
+    if (!crlf && !staleStat) continue;
+    let refreshed = false;
+    if (apply && staleStat) refreshed = gitTry(root, ['update-index', '--cacheinfo', `${m[1]},${m[2]},${f}`]) !== null;
+    const did = [crlf && 'converted CRLF to LF', staleStat && (refreshed ? 'refreshed its index entry (same blob)' : 'could not refresh its index entry (index.lock?): run git add on it')].filter(Boolean).join('; ');
+    const would = [crlf && 'has CRLF line endings: would convert to LF', staleStat && 'index keeps a stale size: would refresh the entry (same blob)'].filter(Boolean).join('; ');
+    add('git', f, apply && staleStat && !refreshed ? 'manual' : done('changed', 'change'), done(did, would));
   }
 
   // 2. Executable bit (git ignores a hook that is not executable on Linux/macOS).

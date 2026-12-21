@@ -166,6 +166,51 @@ test('core.autocrlf=true: after install and a commit, build and tokens leave git
   assert.equal(regenerate(s), '');
 });
 
+test('core.autocrlf=true: a build that ran before the install (LF on disk, stale size in the index) is fixed too', () => {
+  const s = setup();
+  const dir = dirname(s.script);
+  const regenerate = () => {
+    for (const [script, args] of [['brain.mjs', ['build']], ['tokens.mjs', []]]) {
+      const r = runScript(join(dir, script), s.root, args);
+      assert.equal(r.code, 0, r.out + r.err);
+    }
+    return git(s.root, 'status', '--porcelain');
+  };
+  regenerate();
+  commit(s.root, 'chore: scripts and tokens.json');
+  git(s.root, 'config', 'core.autocrlf', 'true');
+  git(s.root, 'rm', '-rq', '--cached', '.');
+  git(s.root, 'reset', '-q', '--hard');
+  // the build rewrites the four files in LF; the index still has the size of the CRLF checkout
+  assert.deepEqual(regenerate().split('\n').map((l) => l.trim()), GENERATED.map((f) => `M docs/brain/${f}`).sort());
+  for (const f of GENERATED) assert.equal(read(s.root, `docs/brain/${f}`).includes('\r'), false, f);
+  const dry = run(s, '--targets', 'git');
+  assert.match(dry.out, /docs\/brain\/INDEX\.md: index keeps a stale size: would refresh the entry \(same blob\)/);
+  const before = git(s.root, 'ls-files', '-s', '--', 'docs/brain');
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  for (const f of GENERATED) assert.ok(r.out.includes(`+ [git] docs/brain/${f}: refreshed its index entry (same blob)`), r.out);
+  assert.equal(git(s.root, 'ls-files', '-s', '--', 'docs/brain'), before, 'the index gets back the same blobs');
+  assert.equal(git(s.root, 'status', '--porcelain').split('\n').some((l) => GENERATED.some((f) => l.endsWith(`docs/brain/${f}`))), false);
+  commit(s.root, 'chore: hooks');
+  assert.equal(regenerate(), '');
+});
+
+test('a real edit of a generated file is never staged by the index refresh', () => {
+  const s = setup();
+  const dir = dirname(s.script);
+  assert.equal(runScript(join(dir, 'brain.mjs'), s.root, ['build']).code, 0);
+  commit(s.root, 'chore: build');
+  write(s.root, 'docs/brain/INDEX.md', `${read(s.root, 'docs/brain/INDEX.md')}\nhand edit\n`);
+  const before = git(s.root, 'ls-files', '-s', '--', 'docs/brain/INDEX.md');
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.out.includes('docs/brain/INDEX.md: refreshed'), false, r.out);
+  assert.equal(git(s.root, 'ls-files', '-s', '--', 'docs/brain/INDEX.md'), before);
+  assert.equal(git(s.root, 'diff', '--cached', '--name-only', '--', 'docs/brain'), '', 'nothing of the brain staged');
+  assert.equal(git(s.root, 'diff', '--name-only', '--', 'docs/brain/INDEX.md'), 'docs/brain/INDEX.md', 'the edit stays in the worktree');
+});
+
 test('default targets: git + claude; codex only when .codex/ exists', () => {
   const s = setup();
   const r = JSON.parse(run(s, '--json').out);
