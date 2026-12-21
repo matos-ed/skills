@@ -1,13 +1,26 @@
 ---
 name: skills-setup
-description: Set up or refresh this machine/session to use the personal skills collection at ~/dev/skills — detects the host tool (Claude Code, Kimi Code, or other) and merges the skills the way that tool consumes them. Run at the start of a setup, on a new machine, after adding/editing skills in ~/dev/skills, or when a tool is not seeing the skills.
+description: Set up or refresh this machine/session to use the personal skills collection (the source repo, wherever it is cloned on this machine) — detects the host tool (Claude Code, Kimi Code, or other) and merges the skills the way that tool consumes them. Run at the start of a setup, on a new machine, after adding/editing skills in the source repo, or when a tool is not seeing the skills.
 argument-hint: "[optional: tool name, e.g. 'kimi' or 'claude' — default: auto-detect]"
 ---
 
 # Skills Setup
 
-`~/dev/skills` is the **single source of truth** for the user's personal
-skills (flat layout: `~/dev/skills/<name>/SKILL.md` + optional `modules/`).
+The source repo, called `$SKILLS_REPO` below, is the **single source of truth**
+for the user's personal skills (flat layout: `$SKILLS_REPO/<name>/SKILL.md` +
+optional `modules/`). Its path differs per machine, so find it, never assume it:
+
+1. the `SKILLS_REPO` environment variable, if set;
+2. else the real directory behind a link or junction in `~/.claude/skills/`
+   (resolve one entry and take its parent);
+3. else the git repo this `SKILL.md` is being read from, when it is not a copy
+   under `~/.claude/skills/`;
+4. else ask the user.
+
+Accept a candidate only if it is a git repo that contains
+`skills-setup/SKILL.md`. Use its absolute path wherever a config file needs a
+path: config files do not expand `$SKILLS_REPO`.
+
 This skill merges that collection into whatever AI coding tool is running
 right now. It is idempotent — safe to re-run.
 
@@ -30,13 +43,13 @@ Claude only scans `~/.claude/skills/` (global) and `.claude/skills/`
 First read **Stack routing** below — some skills must NOT go to the global
 dir. Then:
 
-1. For each `~/dev/skills/<name>/` that is **not routed to a stack**: copy to
+1. For each `$SKILLS_REPO/<name>/` that is **not routed to a stack**: copy to
    `~/.claude/skills/<name>/` (`cp -r`). Overwrite files that changed; add new
    ones.
-2. Entries in `~/.claude/skills/` that no longer exist in `~/dev/skills/`:
+2. Entries in `~/.claude/skills/` that no longer exist in `$SKILLS_REPO/`:
    list them and **ask the user** before deleting — they may be
    machine-local on purpose.
-3. Never write into `~/dev/skills` during the merge — sync is one-way.
+3. Never write into `$SKILLS_REPO` during the merge — sync is one-way.
 
 ### Stack routing (per-workspace)
 
@@ -47,7 +60,7 @@ one bucket instead of installed globally. It declares that in
 ```json
 {
   "root": "~/work",
-  "source": "~/dev/skills",
+  "source": "<absolute path of $SKILLS_REPO>",
   "buckets": { "frontend": ["a11y-components"], "backend": ["backend-dev"] }
 }
 ```
@@ -71,16 +84,16 @@ copies — point it at the source:
 1. Ensure this top-level key exists (merge entries, don't duplicate):
 
    ```toml
-   extra_skill_dirs = ["~/dev/skills", ".claude/skills"]
+   extra_skill_dirs = ["<absolute path of $SKILLS_REPO>", ".claude/skills"]
    ```
 
    The relative `.claude/skills` entry covers every project's local Claude
    skills automatically.
 2. Remove legacy artifacts from pre-skill-only setups, if present:
    - `~/.kimi-code/agents/<name>.md` wrappers whose `<name>` matches a dir
-     in `~/dev/skills` (agents were converted to skills).
+     in `$SKILLS_REPO` (agents were converted to skills).
    - `~/.kimi-code/skills/<name>/` shadow dirs whose `<name>` matches a dir
-     in `~/dev/skills`.
+     in `$SKILLS_REPO`.
    - Leave anything else untouched (e.g. user-created `rtk`).
 3. Skills take effect on new sessions — tell the user to start one.
 
@@ -91,20 +104,20 @@ No section above fits. Discover how this tool consumes skills:
 1. Find where it reads skills/instructions from (official docs first —
    config file, conventional dirs like `~/.agents/skills/`, or
    project-level dirs).
-2. Prefer a **live link** (config pointing at `~/dev/skills`, or symlinks)
+2. Prefer a **live link** (config pointing at `$SKILLS_REPO`, or symlinks)
    over copies. If neither exists, mirror copies as in section 1.
 3. Follow the tool's format requirements (frontmatter fields, naming);
-   `~/dev/skills` uses the common `SKILL.md` + `name`/`description`
+   `$SKILLS_REPO` uses the common `SKILL.md` + `name`/`description`
    frontmatter, which most tools accept.
-4. Never edit `~/dev/skills` during the merge.
+4. Never edit `$SKILLS_REPO` during the merge.
 5. If the tool is likely to be used again, propose adding a dedicated
-   section to this skill (edit `~/dev/skills/skills-setup/SKILL.md` and
+   section to this skill (edit `$SKILLS_REPO/skills-setup/SKILL.md` and
    tell the user what you added).
 
 ## 4. Verify and report
 
 - List what was synced/linked, what was removed, what was left alone.
-- Sanity-check: every `~/dev/skills/<name>/SKILL.md` has `name` +
+- Sanity-check: every `$SKILLS_REPO/<name>/SKILL.md` has `name` +
   `description` in frontmatter; no lingering references to
   `.claude/agents/` in the collection (agents were converted to skills).
 - Remind the user: start a new session in the target tool to pick changes

@@ -10,6 +10,9 @@ Wire in .claude/settings.json (see modules/setup.md):
 Every mode reads the hook JSON from stdin, finds the project by `cwd`, and exits 0 silently
 when the project has no .harness/config.json. Nothing here ever blocks unless the config sets
 "guard": "deny" (default "ask" = the user confirms edits to files owned by a running task).
+
+A task's state is its file status plus its last ledger event (`harness.estados`), as `run` sees it: a
+task a session took with `log pegar` is running even while its file still says `pronta`.
 """
 from __future__ import annotations
 
@@ -31,6 +34,14 @@ def _load(inp: dict):
     return None, None, None
 
 
+def _est(root, cfg, tasks) -> dict:
+    return H.estados(tasks, H.read_events(root, cfg), cfg)
+
+
+def _rodando(tasks, est) -> list:
+    return [t for t in tasks.values() if est[t.id]["estado"] == "rodando" or (t.status == "em execução" and est[t.id]["estado"] != "aceita")]
+
+
 def _rel(root: Path, f: str) -> str:
     try:
         return Path(f).resolve().relative_to(root).as_posix()
@@ -44,17 +55,18 @@ def _out(obj: dict) -> None:
 
 
 def session_start(root, cfg, tasks) -> None:
-    by = lambda s: [t.id for t in tasks.values() if t.status == s]
-    ready = [t.id for t in H.ready(tasks)]
-    running, delivered = by("em execução"), by("entregue")
-    blocked = [t.id for t in tasks.values() if t.status == "em execução" and re.search(r"## Bloqueios \(executor\)\s*\n(?!—)", t.path.read_text(encoding="utf-8"))]
-    waves = H.waves(tasks)
-    lines = [f"Harness ({cfg.get('tasks_dir')}): prontas {ready or '—'}; em execução {running or '—'}; com bloqueio {blocked or '—'}; entregues sem revisão {delivered or '—'}."]
+    est = _est(root, cfg, tasks)
+    by = lambda s: [t.id for t in tasks.values() if est[t.id]["estado"] == s]
+    ready = [t.id for t in H.ready(tasks, cfg, est, so_executor=False)]
+    running, delivered, integrated = [t.id for t in _rodando(tasks, est)], by("entregue"), by(H.INTEGRADA)
+    blocked = sorted(set(by("bloqueada")) | {t.id for t in tasks.values() if t.status == "em execução" and re.search(r"## Bloqueios \(executor\)\s*\n(?!—)", t.path.read_text(encoding="utf-8"))})
+    waves = H.waves(tasks, cfg, est)
+    lines = [f"Harness ({cfg.get('tasks_dir')}): prontas {ready or '—'}; em execução {running or '—'}; com bloqueio {blocked or '—'}; entregues sem revisão {delivered or '—'}; integradas esperando aceite {integrated or '—'}."]
     if waves:
         lines.append("Ondas previstas: " + " | ".join(",".join(t.id for t in w) for w in waves[:5]))
     hot = {}
     for t in tasks.values():
-        if t.status not in H.DONE:
+        if est[t.id]["estado"] != "aceita":
             for f in t.files:
                 hot.setdefault(f, []).append(t.id)
     top = [f"{f} ({len(i)})" for f, i in sorted(hot.items(), key=lambda x: -len(x[1]))[:3] if len(i) >= 3]
@@ -83,7 +95,7 @@ def post_task(inp, root, cfg, tasks) -> None:
         warn.append(f"dependências inexistentes: {miss}")
     if not t.tests and "Critérios de aceite" in text:
         warn.append("nenhum teste rodável nos critérios (padrão " + cfg.get("test_pattern", "") + ")")
-    running = [o for o in tasks.values() if o.status == "em execução" and o.id != t.id]
+    running = [o for o in _rodando(tasks, _est(root, cfg, tasks)) if o.id != t.id]
     cross = H.conflicts(t, running)
     if cross:
         warn.append(f"cruza arquivos com tarefa(s) em execução: {cross}")
@@ -108,7 +120,7 @@ def pre_edit(inp, root, cfg, tasks) -> None:
     f = _rel(root, (inp.get("tool_input") or {}).get("file_path", ""))
     if not f or f.startswith(cfg.get("tasks_dir", "docs/tarefas")):
         return
-    owners = [t.id for t in tasks.values() if t.status == "em execução" and any(H.overlap(f, x) for x in t.files)]
+    owners = [t.id for t in _rodando(tasks, _est(root, cfg, tasks)) if any(H.overlap(f, x) for x in t.files)]
     ctx = []
     for name, paths, owner in _modules(root):
         if any(H.overlap(f, p.rstrip("/")) or (p.endswith("/") and f.startswith(p)) for p in paths):
@@ -123,9 +135,13 @@ def pre_edit(inp, root, cfg, tasks) -> None:
 
 
 def stop(root, cfg, tasks) -> None:
-    pend = [t.id for t in tasks.values() if t.status == "entregue"]
-    if pend:
-        _out({"systemMessage": f"Harness: tarefas entregues e ainda sem revisão: {pend}"})
+    est = _est(root, cfg, tasks)
+    pend = [t.id for t in tasks.values() if est[t.id]["estado"] == "entregue"]
+    integ = [t.id for t in tasks.values() if est[t.id]["estado"] == H.INTEGRADA]
+    msgs = ([f"tarefas entregues e ainda sem revisão: {pend}"] if pend else []) + \
+           ([f"tarefas integradas esperando aceite (aceitar | devolver): {integ}"] if integ else [])
+    if msgs:
+        _out({"systemMessage": "Harness: " + "; ".join(msgs)})
 
 
 def main() -> int:

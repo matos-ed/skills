@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Optional git pre-commit hook: refuse a commit on the base branch that touches a file owned by a
-task "em execução". Install: copy or call from .git/hooks/pre-commit:
-    python ~/dev/skills/parallel-harness/hooks/git_pre_commit.py
+running task (file status "em execução", or a ledger owner: `log pegar` / `progresso`). Install: copy or call from .git/hooks/pre-commit:
+    python ~/.claude/skills/parallel-harness/hooks/git_pre_commit.py
 Bypass for a deliberate fix: HARNESS_ALLOW=1 git commit ...
 """
 import json
@@ -27,9 +27,10 @@ def main() -> int:
         return 0
     staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root, capture_output=True, text=True).stdout.split()
     tasks = H.load_tasks(root, cfg)
+    est = H.estados(tasks, H.read_events(root, cfg), cfg)  # file status + last ledger event, as `run` sees it
     hits = []
     for t in tasks.values():
-        if t.status == "em execução":
+        if est[t.id]["estado"] == "rodando" or (t.status == "em execução" and est[t.id]["estado"] != "aceita"):
             for f in staged:
                 if any(H.overlap(f, x) for x in t.files):
                     hits.append(f"{f} ({t.id})")

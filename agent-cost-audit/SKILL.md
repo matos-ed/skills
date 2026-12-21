@@ -70,4 +70,4 @@ Cost is a result, like tests passing. When a cycle finishes, tell the user what 
 ## Related
 
 - `parallel-harness` — the delegation workflow these rules belong to
-- `subagents-manager` — deprecated; model guidance now in `parallel-harness/modules/worker-briefs.md`
+- `parallel-harness/modules/worker-briefs.md` — model and effort guidance for spawns

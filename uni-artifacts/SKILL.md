@@ -158,5 +158,5 @@ O Uni muda pouco, mas confira antes de um artifact importante:
 cd ~/quero/frontend/uni && git fetch -q origin && git show origin/main:packages/tokens/src/colors.ts
 ```
 
-Se alguma escala mudar, atualize esta skill em `~/dev/skills/uni-artifacts`
-e rode `skills-setup` para copiar para `~/.claude/skills`.
+Se alguma escala mudar, atualize esta skill no repo fonte das skills (`$SKILLS_REPO/uni-artifacts`,
+ver `skills-setup`) e rode `skills-setup` para copiar para `~/.claude/skills`.

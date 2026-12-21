@@ -44,8 +44,9 @@ Um refactor muda **como** o código funciona, nunca **o que** o usuário vê. "I
 
 4. **Escreva o `scenarios.json`** (formato abaixo), com um cenário por estado do inventário, e rode no diretório de rascunho:
    ```bash
-   node ~/dev/skills/frontend-refactor/scripts/visual-compare.cjs scenarios.json
+   node "<skill-dir>/scripts/visual-compare.cjs" scenarios.json
    ```
+   `<skill-dir>` é a pasta desta skill, onde está este `SKILL.md` (`scripts/visual-compare.cjs` fica dentro dela). Depois de instalada é `~/.claude/skills/frontend-refactor`, ou a pasta do bucket para onde foi roteada.
    O script captura antes e depois em sequência, nos três tamanhos, com a página inteira, animações congeladas, fontes carregadas e fuso `America/Sao_Paulo`. Depois compara pixel a pixel e grava `report.md` e, para cada diferença, um `--diff.png` (vermelho = pixel que mudou). Ele sai com código 0 só quando tudo é idêntico.
 
 5. **Investigue cada diferença** pelo `--diff.png`, corrija e rode de novo.

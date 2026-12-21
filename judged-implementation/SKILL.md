@@ -11,7 +11,7 @@ You are the **coordinator**. You do not write the code and you do not review it:
 - **Implementer** — `sonnet`, kept *warm* for the whole task (one spawn, every later round via `SendMessage`).
 - **Judge** — `opus`, a *separate* agent that never sees the implementer's reasoning, only the plan and the diff. Kept warm across rounds so it can check its own earlier findings.
 
-Read `subagents-manager` before the first spawn: both spawns need `model` explicit and a `MODEL-ESCALATION:` line.
+Read `parallel-harness/modules/worker-briefs.md` (Model Selection) before the first spawn: both spawns pass `model` and `effort` explicitly. The `MODEL-ESCALATION:` line in the briefs is for setups whose hook demands it for stronger models; drop it where no such hook exists.
 
 ## Inputs
 
