@@ -34,6 +34,7 @@ export const DEFAULT_COMMANDS = {
   impact: 'node tools/project-setup/brain.mjs impact',
   gate: 'node tools/project-setup/gate.mjs',
   tokens: 'node tools/project-setup/tokens.mjs',
+  installHooks: 'node tools/project-setup/install-hooks.mjs',
 };
 
 export const MERMAID_MODES = ['inline', 'overview', 'none'];

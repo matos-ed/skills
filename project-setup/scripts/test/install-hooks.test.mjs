@@ -29,7 +29,9 @@ test('templates stay equal to what the installer generates', () => {
   assert.match(win, /^[A-Za-z]:\\.+\\docs\\brain\\session\.txt$|^\\.+session\.txt$/);
   const fragment = template('hooks/codex-hooks.fragment.json').replace('{sessionFile}', cfg.sessionFile).replace('{sessionFileWindowsAbsolute}', win.replace(/\\/g, '\\\\'));
   assert.deepEqual(JSON.parse(fragment), { hooks: { SessionStart: [codex] } });
-  assert.deepEqual(template('gitattributes-snippet').trim().split('\n'), gitattributesLines('tools/project-setup'));
+  assert.deepEqual(template('gitattributes-snippet').trim().split('\n'), gitattributesLines('tools/project-setup', cfg));
+  // without a config: only the script lines (the generated files are located by the config)
+  assert.deepEqual(gitattributesLines('tools/project-setup'), template('gitattributes-snippet').trim().split('\n').slice(0, 4));
   const session = renderSession(cfg);
   assert.match(session, /Business-rules brain \(Shop\)/);
   assert.match(session, /`node tools\/project-setup\/brain\.mjs where <file>`/);
@@ -98,6 +100,115 @@ test('--apply installs; a second run changes nothing; existing hooks are kept', 
   write(s.root, 'docs/brain/session.txt', 'custom\n');
   run(s, '--apply');
   assert.equal(read(s.root, 'docs/brain/session.txt'), 'custom\n');
+});
+
+const GENERATED = ['INDEX.md', 'GRAPH.md', 'graph.json', 'tokens.json'];
+
+test('.gitattributes pins the generated brain files to LF, at the paths of the config', () => {
+  const s = setup({ ...CONFIG, paths: { brain: 'knowledge/brain' } });
+  const cfg = loadConfig(s.root);
+  assert.deepEqual(gitattributesLines('tools/project-setup', cfg).slice(4), GENERATED.map((f) => `knowledge/brain/${f} text eol=lf`));
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  const lines = read(s.root, '.gitattributes').split('\n');
+  for (const f of GENERATED) assert.ok(lines.includes(`knowledge/brain/${f} text eol=lf`), f);
+  assert.equal(lines.some((l) => l.startsWith('docs/brain/')), false, 'no hardcoded default path');
+  // default layout: the default paths; a rule that is already there is not added twice
+  const d = setup();
+  write(d.root, '.gitattributes', 'docs/brain/INDEX.md text eol=lf\n');
+  assert.equal(run(d, '--apply', '--targets', 'git').code, 0);
+  const got = read(d.root, '.gitattributes').split('\n').filter((l) => l.startsWith('docs/brain/'));
+  assert.deepEqual(got.sort(), GENERATED.map((f) => `docs/brain/${f} text eol=lf`).sort());
+});
+
+test('core.autocrlf=true: after install and a commit, build and tokens leave git status clean', () => {
+  const crlf = (root) => {
+    git(root, 'config', 'core.autocrlf', 'true');
+    // a fresh Windows checkout: every text file comes out with CRLF
+    git(root, 'rm', '-rq', '--cached', '.');
+    git(root, 'reset', '-q', '--hard');
+  };
+  const regenerate = (s) => {
+    const dir = dirname(s.script);
+    for (const [script, args] of [['brain.mjs', ['build']], ['tokens.mjs', []]]) {
+      const r = runScript(join(dir, script), s.root, args);
+      assert.equal(r.code, 0, r.out + r.err);
+    }
+    return git(s.root, 'status', '--porcelain');
+  };
+  const s = setup();
+  regenerate(s);
+  commit(s.root, 'chore: scripts and tokens.json');
+  crlf(s.root);
+  for (const f of GENERATED) assert.match(read(s.root, `docs/brain/${f}`), /\r\n/, `${f}: the checkout has CRLF`);
+  // the gap: without the rule, a build leaves the four files modified with an empty diff
+  assert.deepEqual(regenerate(s).split('\n').map((l) => l.trim()), GENERATED.map((f) => `M docs/brain/${f}`).sort());
+  assert.equal(git(s.root, 'diff', '--stat'), '');
+  git(s.root, 'reset', '-q', '--hard');
+  const dry = run(s, '--targets', 'git');
+  assert.match(dry.out, /~ \[git\] docs\/brain\/INDEX\.md: has CRLF line endings: would convert to LF/);
+  assert.match(read(s.root, 'docs/brain/INDEX.md'), /\r\n/, 'a dry run converts nothing');
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  for (const f of GENERATED) {
+    assert.ok(r.out.includes(`+ [git] docs/brain/${f}: converted CRLF to LF`), r.out);
+    assert.equal(read(s.root, `docs/brain/${f}`).includes('\r'), false, f);
+  }
+  // converted files are not left as phantom changes, even before the commit
+  assert.equal(git(s.root, 'status', '--porcelain').split('\n').some((l) => GENERATED.some((f) => l.endsWith(`docs/brain/${f}`))), false);
+  commit(s.root, 'chore: hooks');
+  assert.equal(regenerate(s), '');
+  // a fresh checkout with the rule gets LF and stays clean too
+  git(s.root, 'rm', '-rq', '--cached', '.');
+  git(s.root, 'reset', '-q', '--hard');
+  assert.equal(read(s.root, 'docs/brain/INDEX.md').includes('\r'), false);
+  assert.match(read(s.root, 'docs/brain/nodes/orders.md'), /\r\n/, 'other files still follow autocrlf');
+  assert.equal(regenerate(s), '');
+});
+
+test('core.autocrlf=true: a build that ran before the install (LF on disk, stale size in the index) is fixed too', () => {
+  const s = setup();
+  const dir = dirname(s.script);
+  const regenerate = () => {
+    for (const [script, args] of [['brain.mjs', ['build']], ['tokens.mjs', []]]) {
+      const r = runScript(join(dir, script), s.root, args);
+      assert.equal(r.code, 0, r.out + r.err);
+    }
+    return git(s.root, 'status', '--porcelain');
+  };
+  regenerate();
+  commit(s.root, 'chore: scripts and tokens.json');
+  git(s.root, 'config', 'core.autocrlf', 'true');
+  git(s.root, 'rm', '-rq', '--cached', '.');
+  git(s.root, 'reset', '-q', '--hard');
+  // the build rewrites the four files in LF; the index still has the size of the CRLF checkout
+  assert.deepEqual(regenerate().split('\n').map((l) => l.trim()), GENERATED.map((f) => `M docs/brain/${f}`).sort());
+  for (const f of GENERATED) assert.equal(read(s.root, `docs/brain/${f}`).includes('\r'), false, f);
+  const dry = run(s, '--targets', 'git');
+  assert.match(dry.out, /docs\/brain\/INDEX\.md: index keeps a stale size: would refresh the entry \(same blob\)/);
+  const before = git(s.root, 'ls-files', '-s', '--', 'docs/brain');
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  for (const f of GENERATED) assert.ok(r.out.includes(`+ [git] docs/brain/${f}: refreshed its index entry (same blob)`), r.out);
+  assert.equal(git(s.root, 'ls-files', '-s', '--', 'docs/brain'), before, 'the index gets back the same blobs');
+  assert.equal(git(s.root, 'status', '--porcelain').split('\n').some((l) => GENERATED.some((f) => l.endsWith(`docs/brain/${f}`))), false);
+  commit(s.root, 'chore: hooks');
+  assert.equal(regenerate(), '');
+});
+
+test('a real edit of a generated file is never staged by the index refresh', () => {
+  const s = setup();
+  const dir = dirname(s.script);
+  assert.equal(runScript(join(dir, 'brain.mjs'), s.root, ['build']).code, 0);
+  commit(s.root, 'chore: build');
+  write(s.root, 'docs/brain/INDEX.md', `${read(s.root, 'docs/brain/INDEX.md')}\nhand edit\n`);
+  const before = git(s.root, 'ls-files', '-s', '--', 'docs/brain/INDEX.md');
+  const r = run(s, '--apply', '--targets', 'git');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.out.includes('docs/brain/INDEX.md: refreshed'), false, r.out);
+  assert.equal(git(s.root, 'ls-files', '-s', '--', 'docs/brain/INDEX.md'), before);
+  assert.equal(git(s.root, 'diff', '--cached', '--name-only', '--', 'docs/brain'), '', 'nothing of the brain staged');
+  assert.equal(git(s.root, 'diff', '--name-only', '--', 'docs/brain/INDEX.md'), 'docs/brain/INDEX.md', 'the edit stays in the worktree');
 });
 
 test('default targets: git + claude; codex only when .codex/ exists', () => {

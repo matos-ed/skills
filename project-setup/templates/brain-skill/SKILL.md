@@ -42,6 +42,7 @@ Never hand-edit the generated files (`INDEX.md`, `GRAPH.md`, `graph.json`, `toke
 - **A rule changed**: node and generated files staged with the code. Only a real edit to "{{sec.rules}}" or "{{sec.history}}" counts as updating the node.
 - **No rule changed, mapped code did**: a trailer on its own line of the message, starting at column 0: `{{waiver}} (node-id, other-id)` for those nodes, or bare `{{waiver}}` for every node (avoid it). It covers only the files of the commit that carries it; the same words inside a sentence do not count.
 - The git `commit-msg` hook runs the check on what the commit records and blocks with `x [CODE] file: message`. Fix and commit again; do not bypass it with `--no-verify`.
+- The hook is not versioned (`core.hooksPath` lives in each clone's git config): every clone installs it once with `{{cmd.installHooks}} --apply`. In a clone without it nothing checks the commit locally; only CI does.
 - By hand: `{{cmd.check}} --staged --message-file <file>` (`--amend` compares with HEAD~1), or `{{cmd.check}} --since <ref>` for commits already made (what CI runs).
 - `--staged` reads the nodes and generated files from the git index. "stage the brain files" in an error means you rebuilt but did not `git add {{brain}}`.
 - Outside the hook, covered by CI with `--since`: merge, cherry-pick, revert, rebase, `git am` and `--no-verify`. An `--amend` is checked only for what it adds to the commit.
