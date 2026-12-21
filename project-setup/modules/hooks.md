@@ -1,0 +1,59 @@
+# Hooks
+
+Two kinds of hook, both installed by `node tools/project-setup/install-hooks.mjs` (dry run; `--apply` writes):
+
+| Hook | Where | Does |
+|---|---|---|
+| git `commit-msg` | `core.hooksPath` = `tools/project-setup/hooks` | Blocks a commit that changes mapped code without updating the node or carrying the waiver trailer |
+| SessionStart (Claude Code) | `.claude/settings.json` | Prints `docs/brain/session.txt`: read the INDEX, run `where`, the node is a hint |
+| SessionStart (Codex) | `.codex/hooks.json`, per clone, gitignored | Same text; needs an absolute path on Windows, so it is generated in each clone |
+
+## Threat model
+
+The hook exists for **whoever forgot to update the brain**: an agent or a person that changed a business rule and committed without thinking of the node. It is not a security control and does not try to stop someone who wants to bypass it. **CI is the final net**: `brain.mjs check --since <base>` in `templates/ci-github.yml` runs on every pull request and on every push to `main` (add the project's other long-lived branches to `branches`; a push to any other branch is checked when its PR opens). In a PR the workflow checks out the PR head (`pull_request.head.sha`), not GitHub's synthetic merge commit, and the base is the merge-base with the PR base; on a push it is the commit before the push. When that commit is not in the clone (force-push) the workflow asks the server for it; only when there is no usable base (new branch, or the server no longer has the old tip) it falls back to `HEAD~1` with a visible warning, and then only the last commit is checked.
+
+That split is deliberate. The reference project first used a PreToolUse hook that parsed the agent's shell command before `git commit`; the parser passed 1700 lines and still missed cases. A `commit-msg` hook needs no parser: git hands it the final index and the final message.
+
+## Coverage
+
+| Case | Hook | Why |
+|---|---|---|
+| `git commit`, `-m`, `-F`, editor, aliases, `add && commit`, GUI clients | checked | git runs the hook for all of them |
+| `git commit -a`, `git commit <paths>`, `--only`, `--include` | checked on what the commit records | git gives the hook the temporary index of that commit (`GIT_INDEX_FILE`) |
+| waiver trailer | read from the final message | comment lines and the `commit -v` diff are ignored |
+| `--amend` | checked for what the amend **adds** (index vs HEAD) | the hook cannot tell an amend from a new commit. A message-only amend passes, even if it removes a trailer. By hand: `check --staged --amend` compares the whole commit with HEAD~1 |
+| merge commit (`MERGE_HEAD`) | skipped | the merged commits were checked on their branch; CI checks the result |
+| cherry-pick, revert, rebase, `git am`, `pull --rebase` | skipped, or not run by git at all | left to CI |
+| `--no-verify`, `core.hooksPath` unset in a clone | not run | left to CI |
+| Node not found; the check cannot run: usage or config error (exit 2), unexpected failure (exit 3), a script that does not load | commit goes through, with a warning on stderr: not checked, CI still checks it | a broken tool must not stop work. The hook blocks only when the check exits 1 **and** printed its `brain:check failed` summary (it ran and found problems) |
+
+Do not extend the hook to chase the rows left to CI. If a case matters, make CI stricter.
+
+What the hook checks is `brain.mjs check --staged --quiet --message-file <msg>`: nodes and generated files as staged, coupling of the staged files, the waiver in the message. So a commit also fails when the node is staged but `INDEX.md`/`graph.json` are not rebuilt and staged (`git add docs/brain`).
+
+## Install
+
+1. Look for hooks already there: `git config core.hooksPath`, `.husky/`, `lefthook.yml`, files without `.sample` in `.git/hooks/`.
+2. Commit `tools/project-setup/` first (the installer marks `hooks/commit-msg` and `bin/brain` executable in the git index; on Linux and macOS git ignores a hook that is not executable). Dry run, show the output to the user, then `--apply`, then commit what it changed. Targets: `--targets git,claude,codex` (default: `git`, `claude`, and `codex` when `.codex/` exists).
+3. **Existing hooks are never replaced.** When `core.hooksPath` is already set, or `.git/hooks` has active hooks, the installer changes nothing in git, exits 1 and prints the line to chain. Add it to the existing `commit-msg` hook (create that file if the manager has none):
+
+   ```sh
+   if [ -f tools/project-setup/hooks/commit-msg ]; then sh tools/project-setup/hooks/commit-msg "$1" || exit 1; fi
+   ```
+
+   The `[ -f ... ]` guard keeps the existing hook working on a branch or checkout where the scripts are not there.
+
+   Run the installer again: it reports the chain as present.
+   A `core.hooksPath` that comes from the **global or system** git config is different: it runs in every repo of the machine, so the installer neither changes it nor tells you to chain there. It prints the command to set a value for this repo only (`git config --local core.hooksPath tools/project-setup/hooks`), which makes this repo stop running the global hooks; decide with the user.
+4. `core.hooksPath` and `.codex/hooks.json` live in the clone, not in the repo: **every clone runs the installer once**. Put it in the project's setup instructions (or a `prepare` script). `.claude/settings.json`, `docs/brain/session.txt` and `.gitattributes` are committed.
+5. Test it: change a mapped file, `git commit` without the node (blocked), then with `Brain: n/a (<id>)` on its own line (passes).
+
+## Details that bite
+
+- **Line endings**: the sh scripts must be LF. The installer adds the lines of `templates/gitattributes-snippet` to `.gitattributes` and converts a CRLF checkout. Without them, a Windows clone with `core.autocrlf=true` breaks the hook.
+- **Node off PATH** (Git Bash with nvm-windows, GUI clients): `hooks/find-node.sh` looks in PATH, `NVM_SYMLINK`, the newest version under `NVM_HOME` or `%LOCALAPPDATA%\nvm`, `~/.nvm`, Homebrew and `/usr/local`. Same finder in `bin/brain` and `bin/brain.cmd`.
+- **Session text**: `docs/brain/session.txt` is created once from the template with the project's commands, then belongs to the project (the installer never overwrites it). Keep it short: it is paid in every session.
+- **`--staged` reads the nodes, the generated files and `brain.config.json` from the index.** A config that is not in the index (not yet added, or untracked) is the one exception: the worktree copy is used and the check says so, even with `--quiet`, so the hook shows it. Anchors are resolved in the worktree, not in the index: a symbol that exists only in unstaged code passes the hook. CI catches it.
+- **Merges in `--since`**: a merge commit answers only for what it changed itself (an edit made in the merge, a conflict resolution), found by re-merging its parents (git >= 2.38); files merged automatically from both sides stay with the side commits and their waivers. When a merge is flagged (`COUPLING_STALE` on a file whose commits were all waived): put the trailer on the merge commit itself, or rebase instead of merging. With git < 2.38 every file that differs from both parents counts, so an automatic merge of a file edited on both sides needs the trailer too.
+- **The installer verifies its git writes**: after setting `core.hooksPath` or the executable bit it reads the value back; a write that failed (locked config or index, read-only repo) is reported as a manual step with the command to run, and the exit code is 1.
+- **Uninstall**: `git config --unset core.hooksPath`, remove the SessionStart entry from `.claude/settings.json`, delete `.codex/hooks.json`.

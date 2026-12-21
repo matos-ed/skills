@@ -15,17 +15,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # brain check --since and affected tests need history
+          # In a pull request, check out the PR head itself instead of GitHub's synthetic merge
+          # commit (refs/pull/N/merge): the brain check then reads the PR's own commits, from the
+          # merge-base. Empty on a push (the pushed commit). Remove this line if the other steps
+          # must run on the merge result; the brain check copes with that merge too (git >= 2.38).
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       # <install dependencies, e.g. pnpm/action-setup + pnpm install --frozen-lockfile>
-      # A force-push leaves `before` unreachable: fall back to the previous commit instead of failing.
+      # The base is where the PR left its base branch (merge-base of the PR base and HEAD) when
+      # there is a PR, else the commit before the push. After a
+      # force-push that commit is not in the clone: ask the server for it. Only when there is no
+      # usable base (new branch, or the old tip is gone) fall back to the previous commit, with a
+      # warning: in that case only the last commit is checked.
+      # This check is the final net: the local commit hook does not see merges, cherry-picks,
+      # reverts, rebases or --no-verify. Add other long-lived branches to `on.push.branches`.
       - name: Brain check
         env:
-          BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ -n "$BASE" ] && ! echo "$BASE" | grep -qE '^0+$' && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=$(git rev-parse HEAD~1)
+          zero() { [ -z "$1" ] || echo "$1" | grep -qE '^0+$'; }
+          have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+          BASE=$PR_BASE
+          if zero "$BASE"; then BASE=$BEFORE; fi
+          if ! zero "$BASE" && ! have "$BASE"; then
+            git fetch --no-tags --quiet origin "$BASE" 2>/dev/null || true
+          fi
+          if ! zero "$PR_BASE" && have "$BASE"; then
+            # the base branch may have moved on since the PR branched off: compare from the fork point
+            BASE=$(git merge-base "$BASE" HEAD 2>/dev/null) || BASE=$PR_BASE
+          fi
+          if zero "$BASE" || ! have "$BASE"; then
+            if git rev-parse -q --verify "HEAD~1^{commit}" >/dev/null; then
+              echo "::warning::brain check: no usable base (new branch, or the base of a force-push is gone): only the last commit is checked"
+              BASE=$(git rev-parse HEAD~1)
+            else
+              BASE=
+            fi
           fi
           node tools/project-setup/brain.mjs check --since "$BASE"
       # <lint, typecheck, test steps of the project, or the gate itself>

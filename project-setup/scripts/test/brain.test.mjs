@@ -1,4 +1,4 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { runCheck } from '../lib/check.mjs';
 import { findRoot, loadConfig, ConfigError } from '../lib/config.mjs';
 import { estimateTokens, matchesEntry, writeJsonSorted } from '../lib/fsutil.mjs';
-import { changedFiles, waiverUsed } from '../lib/git.mjs';
+import { changedFiles } from '../lib/git.mjs';
 import { buildGraphJson, buildIndexMd, findCycles, impact } from '../lib/graph.mjs';
 import { loadNodes } from '../lib/node.mjs';
 
@@ -23,6 +23,7 @@ const CONFIG = {
   modules: { scheduling: 'Agenda', ordering: 'Pedidos' },
   domainPaths: ['src'],
   budgets: { node: 1300, index: 2000 },
+  index: { mermaid: 'inline' },
 };
 
 function nodeMd(o) {
@@ -267,7 +268,6 @@ test('coupling: waiver in commit log dispenses (notice)', () => {
   write(root, 'src/slots/find.ts', 'export const findSlots = 2;\n');
   commit(root, 'refactor\n\nBrain: n/a');
   const cfg = loadConfig(root);
-  assert.equal(waiverUsed(root, base, cfg.waiver), true);
   const r = runCheck(root, cfg, { since: base });
   assert.equal(r.ok, true);
   assert.ok(r.notices.some((n) => n.includes('waived')));
@@ -373,7 +373,7 @@ test('build is deterministic and graph shape/order are right', () => {
   assert.deepEqual(g.edges.map((e) => `${e.from}>${e.to}:${e.type}`), ['booking>availability:depends_on', 'booking>notifier:emits']);
   const idx = buildIndexMd(a, cfg);
   assert.match(idx, /3 nós, 2 regras ativas\./);
-  assert.match(idx, /subgraph scheduling\["Agenda"\]/);
+  assert.match(idx, /subgraph mod_scheduling\["Agenda"\]/);
   assert.match(idx, /booking --> availability/);
   assert.match(idx, /booking -\.-> notifier/);
 });
@@ -404,7 +404,7 @@ function cli(root, ...args) {
 
 test('CLI: version, usage errors, exit codes, --json', () => {
   const root = makeRepo();
-  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.1.0');
+  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.2.0');
   assert.equal(cli(root, 'nope').code, 2);
   assert.equal(cli(root, 'check', '--bogus').code, 2);
   assert.equal(cli(root, 'impact').code, 2);

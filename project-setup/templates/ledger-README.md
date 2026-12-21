@@ -46,13 +46,13 @@ ID = `F<phase 2 digits>-<sequence 3 digits>`, increasing inside the phase file.
 **Next:** adjust the prompt for scenario 07 and rerun.
 ```
 
-`Criteria` and `Next` are optional.
+`Criteria` and `Next` are optional. **At most 3 lines of summary and 3 of evidence per entry**: evidence is a pointer (hash, PR, command with its one-line result, gate report), not pasted output. Detail goes to the code, the node History or an ADR.
 
 ## Workflow
 
 1. Before a phase: read STATUS and the phase file; copy TEMPLATE, write `Base: <git rev-parse HEAD>`, log a `plan` entry.
 2. Each step (one commit): a `code` entry with the hash; update STATUS if state changed.
-3. At the end: `node tools/project-setup/gate.mjs --phase Fxx`, paste the entry it prints, then judge (`julgador`) with the criteria, gate summary and `brain.mjs touched`/`impact` output.
+3. At the end: `node tools/project-setup/gate.mjs --phase Fxx`, paste the entry it prints, then an independent judge (the `julgador` skill, if installed) with the criteria, gate summary and `brain.mjs touched`/`impact`/`stale` output.
 4. Acceptance: one `acceptance` entry per criterion with evidence; mark the criterion done citing it.
 5. Closing: state `done` in file and STATUS, a final entry listing brain nodes changed and the judge verdict.
 6. Blocked by something external: `blocker` entry and state `blocked`; later `unblock` and the previous state back.

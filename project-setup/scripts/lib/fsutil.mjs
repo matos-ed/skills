@@ -1,8 +1,9 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** Path with forward slashes (form used in nodes, git and reports). */
 export function toPosix(p) {
@@ -79,4 +80,40 @@ export function writeJsonSorted(path, obj) {
 export function estimateTokens(text, charsPerToken = 3.4) {
   if (!text || text.length === 0) return 0;
   return Math.ceil(text.length / charsPerToken);
+}
+
+export function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** sha256 of `text` with line endings normalized to LF (a CRLF checkout hashes the same). */
+export function sha256(text) {
+  return createHash('sha256').update(normalizeEol(String(text)), 'utf8').digest('hex');
+}
+
+// Glob -> RegExp over `/` paths. Supports `**` (any depth), `*` (inside one segment), `?` and
+// `{a,b}`. A leading or inner `**/` also matches zero folders: `**/*.test.ts` matches `a.test.ts`.
+export function globToRegExp(glob) {
+  const g = normPath(glob);
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        if (g[i + 2] === '/') {
+          re += '(?:.*/)?';
+          i += 2;
+        } else {
+          re += '.*';
+          i += 1;
+        }
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '{' && g.indexOf('}', i) !== -1) {
+      const end = g.indexOf('}', i);
+      re += `(?:${g.slice(i + 1, end).split(',').map(escapeRe).join('|')})`;
+      i = end;
+    } else re += escapeRe(c);
+  }
+  return new RegExp(`^${re}$`);
 }

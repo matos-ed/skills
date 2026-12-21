@@ -1,4 +1,4 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -85,7 +85,7 @@ test('passing gate: summary only, logs and report written', async () => {
   assert.equal(report.ok, true);
   assert.equal(report.base, null);
   assert.deepEqual(report.steps.map((s) => [s.name, s.status, s.log]), [['alpha', 'ok', '.gate/logs/alpha.log'], ['beta', 'ok', '.gate/logs/beta.log']]);
-  assert.deepEqual(report.waiver, { used: false, range: null });
+  assert.deepEqual(report.waiver, { used: false, range: null, commits: [] });
   assert.equal(report.commit, repo.sha().slice(0, report.commit.length));
   assert.match(r.stdout, /### Fxx-\?\?\? · .* · test/);
 });
@@ -191,6 +191,8 @@ test('waiver usage in base..HEAD is reported', async () => {
   const w = readJson(repo.root, '.gate/report.json').waiver;
   assert.equal(w.used, true);
   assert.equal(w.range, `${base}..HEAD`);
+  assert.equal(w.commits.length, 1);
+  assert.deepEqual([w.commits[0].global, w.commits[0].nodes], [true, []]);
 });
 
 test('services: open port passes, closed port fails the step with a clear message', async () => {
@@ -304,7 +306,7 @@ test('usage errors exit 2; version works', async () => {
   assert.equal((await runGate(repo.root, '--since', 'no-such-ref-xyz')).status, 2);
   const v = await runGate(repo.root, 'version');
   assert.equal(v.status, 0);
-  assert.equal(v.stdout.trim(), 'project-setup 0.1.0');
+  assert.equal(v.stdout.trim(), 'project-setup 0.2.0');
 });
 
 test('skipped steps have no log, stale logs are cleaned, service failure records elapsed time', async () => {

@@ -1,0 +1,4 @@
+Business-rules brain ({project}): before a task, read {index} (before the spec) and open only the nodes the task touches. Before editing a file, run `{where} <file>` to see which nodes and rules cover it.
+A node is a hint, not the truth: confirm the rule at its anchor (`path#symbol`). If code and node disagree, the code wins and the gap goes under "{divergences}".
+Changed a business rule? In the same commit: update the node (new rule id, never reused; a removed rule stays struck through; a "{history}" line) and run `{build}` then `{check}`.
+Mapped code changed but no rule did: add the trailer `{waiver} (<node-id>)` on its own line of the commit message. The git commit-msg hook blocks commits that leave the brain behind. Step by step: skill `brain`.

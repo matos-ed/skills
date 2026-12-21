@@ -1,0 +1,5 @@
+# sh scripts must keep LF (a CRLF checkout breaks them); cmd scripts keep CRLF.
+scripts/hooks/commit-msg text eol=lf
+scripts/hooks/*.sh text eol=lf
+scripts/bin/brain text eol=lf
+scripts/**/*.cmd text eol=crlf

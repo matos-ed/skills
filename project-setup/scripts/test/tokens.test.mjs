@@ -1,11 +1,12 @@
-// project-setup v0.1.0
+// project-setup v0.2.0
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { expandScenario } from '../tokens.mjs';
-import { makeRepo, runTokens, write } from './fixtures/gate-helpers.mjs';
+import { createExactCounter, DEFAULT_COUNT_MODEL, expandScenario } from '../tokens.mjs';
+import { makeRepo, runTokens, TOKENS, write } from './fixtures/gate-helpers.mjs';
 
 const tok = (chars) => Math.ceil(chars / 3.4);
 const CONFIG = {
@@ -100,8 +101,50 @@ test('CRLF files count the same as LF', async () => {
 test('usage errors exit 2; version works; macro expansion unit', async () => {
   const repo = makeRepo(CONFIG, FILES);
   assert.equal((await runTokens(repo.root, '--nope')).status, 2);
-  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.1.0');
+  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.2.0');
   const m = { nodes: [{ path: 'n/a', tokens: 1 }, { path: 'n/b', tokens: 5 }], phases: [{ path: 'p/1', tokens: 2 }] };
   assert.deepEqual(expandScenario(['x', '@largestNodes:1', '@largestPhase', 'x'], m), ['x', 'n/b', 'p/1']);
   assert.deepEqual(expandScenario(['@largestPhase'], { nodes: [], phases: [] }), []);
+});
+
+test('budgets.typical: the typical scenario gets a budget of its own', async () => {
+  const over = makeRepo({ ...CONFIG, budgets: { ...CONFIG.budgets, typical: 100 } }, FILES);
+  const r = await runTokens(over.root, '--check');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /x scenario:typical: \d+ > 100/);
+  const ok = makeRepo({ ...CONFIG, budgets: { ...CONFIG.budgets, typical: 100000 } }, FILES);
+  assert.equal((await runTokens(ok.root)).status, 0);
+  assert.equal(doc(ok.root).budgets.limits.typical, 100000);
+  const off = makeRepo(CONFIG, FILES);
+  await runTokens(off.root);
+  assert.equal('typical' in doc(off.root).budgets.limits, false);
+});
+
+test('--exact: counter uses count_tokens through an injected fetch (no network in tests)', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, headers: init.headers, body });
+    return { ok: true, json: async () => ({ input_tokens: 7 + body.messages[0].content.length }) };
+  };
+  const count = await createExactCounter('test-key', 'some-model', fakeFetch);
+  assert.equal(await count('hello'), 4, 'minus the baseline of a one-character message');
+  assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages/count_tokens');
+  assert.equal(calls[0].headers['x-api-key'], 'test-key');
+  assert.deepEqual(calls[1].body, { model: 'some-model', messages: [{ role: 'user', content: 'hello' }] });
+  assert.equal((await createExactCounter('k', undefined, fakeFetch)) instanceof Function, true);
+  assert.equal(calls.at(-1).body.model, DEFAULT_COUNT_MODEL);
+  await assert.rejects(createExactCounter('k', 'm', async () => ({ ok: false, status: 401, text: async () => 'nope' })), /count_tokens answered 401: nope/);
+  await assert.rejects(createExactCounter('k', 'm', async () => ({ ok: true, json: async () => ({}) })), /no input_tokens/);
+  await assert.rejects(createExactCounter('k', 'm', null), /fetch is not available/);
+});
+
+test('--exact without ANTHROPIC_API_KEY falls back to the estimates and sends nothing', async () => {
+  const repo = makeRepo(CONFIG, FILES);
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  const r = spawnSync(process.execPath, [TOKENS, '--exact', '--dry-run'], { cwd: repo.root, encoding: 'utf8', env });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /i --exact: ANTHROPIC_API_KEY is not set; showing estimates only\./);
+  assert.doesNotMatch(r.stdout, /API~/);
 });

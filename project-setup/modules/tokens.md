@@ -8,14 +8,19 @@ Estimate = `ceil(chars / charsPerToken)` (default 3.4). It covers config `budget
 
 - **Budgets**: `node` 1300, `index` 2000, plus per-file limits such as `CLAUDE.md` 2500 and `STATUS.md` 1500. `tokens.mjs --check` only checks budgets (does not write `tokens.json`) and exits 1 on a breach; the gate's `@tokens` step uses it.
 - **Scenarios**: `tokens.typical` (what a task loads: CLAUDE.md, INDEX, `@largestNodes:2`, STATUS, `@largestPhase`) vs `tokens.naive` (CLAUDE.md + whole spec + roadmap) gives `{typical, naive, savingPct}` in `tokens.json`.
+- `budgets.typical` (optional) puts a ceiling on the `typical` scenario itself, so the sum cannot creep up while each file stays under its own budget.
 - It is an estimate of size, not of cost: it says nothing about whether the agent answers correctly.
 
-## Agent probes (method from `agent-cost-audit`)
+## Exact counts (`tokens.mjs --exact`, optional)
 
-Use only to validate a claim like "the brain is cheaper than the spec". Measure per-spawn floor first (a trivial worker, about 27K in the reference runs) so you know the noise.
+The estimate is good enough for budgets. When a number will be quoted (a report, a savings claim), `--exact` adds an `API~` column from Anthropic's count_tokens endpoint. It needs `ANTHROPIC_API_KEY` (model: `--model`, `BRAIN_COUNT_MODEL` or the built-in default), uses the native `fetch`, and **sends the content of each measured file to the API**: ask the user before running it on a private repo. The column is only printed: `tokens.json` and the budgets keep the estimates, so results stay reproducible without a key. Without the key it prints a notice and shows the estimates.
+
+## Agent probes (optional; method from the `agent-cost-audit` skill, if installed)
+
+Not part of the setup. Use only to validate a claim like "the brain is cheaper than the spec". Measure per-spawn floor first (a trivial worker, about 27K in the reference runs) so you know the noise.
 
 1. **Questions with an answer key.** Pick fixed questions whose answer exists in BOTH the spec and the node, and cite the equivalent spec passage in the key. Facts only in the node (divergences) are excluded from the cost comparison.
-2. **Arms**: (a) read the whole spec, (b) selective search of the spec (grep + partial reads), (c) INDEX + `impact`.
+2. **Arms**: (a) read the whole spec, (b) selective search of the spec (grep + partial reads), (c) INDEX + `where`/`impact`.
 3. **One fresh subagent per probe**, same model for every probe, same questions, nothing carried between probes.
 4. **At least 2 probes per arm** to get a noise floor; record `subagent_tokens` and correct answers per probe.
 5. **Wrong answers do not count**: a cheaper arm that answers wrong saved nothing. A difference inside the noise floor is inconclusive.

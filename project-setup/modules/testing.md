@@ -5,11 +5,18 @@ Cheap checks always, expensive checks once per phase. Output is a summary, so re
 | Layer | When | Runs |
 |---|---|---|
 | T0 | mini-task | nothing, or the touched file's test |
-| T1 | commit / end of step | `brain.mjs check`, typecheck/lint, affected tests with cache (optional) |
+| T1 | commit / end of step | the `commit-msg` hook (`check --staged`), `brain.mjs check`, typecheck/lint, affected tests with cache (optional) |
 | T2 | **end of phase** | `gate.mjs --phase Fxx`, mandatory; result pasted into the ledger |
 | T3 | phase acceptance | `gate.mjs --phase Fxx --evals` plus manual checks logged as `acceptance` entries |
 
 Pyramid or trophy, either way: static checks always (cheap), integration at the phase end, e2e only at milestones or releases.
+
+## Rule ids in test names
+
+Name the test that proves a rule after the rule: `[ORD-001] rejects an empty order` (`it(...)`, `def test_...` with the id in a docstring or comment, any language: the scan is textual). With `tests.patterns` set in the config (globs of the test files), the brain links both ways:
+
+- `brain.mjs where <file>` lists, per rule anchored in the file, the test files that cite it: the T0 test to run after an edit.
+- `brain.mjs check` prints "N of M active rules are cited in tests" as a notice (`--json`: `ruleCoverage.untested`). It is a report, not a gate: decide per project which rules must have a test.
 
 ## Gate config (`gate` in `brain.config.json`)
 
@@ -27,7 +34,7 @@ Pyramid or trophy, either way: static checks always (cheap), integration at the 
 
 ## Formatting generated files
 
-Put `INDEX.md`, `graph.json`, `tokens.json` in the formatter ignore (`templates/prettierignore-snippet`) and leave `format` null. `format` is only for formatters that leave INDEX.md byte-identical: `check` compares INDEX textually (graph.json is compared semantically).
+Put `INDEX.md`, `GRAPH.md`, `graph.json`, `tokens.json` in the formatter ignore (`templates/prettierignore-snippet`) and leave `format` null. `format` is only for formatters that leave INDEX.md byte-identical: `check` compares INDEX textually (graph.json is compared semantically).
 
 ## Summary output
 
@@ -35,4 +42,4 @@ Per step stdout+stderr go to `.gate/logs/<step>.log`. The console prints `âœ“|âœ
 
 ## Same script in CI
 
-The CI workflow runs the same checks (`templates/ci-github.yml`): `brain.mjs check --since` with `fetch-depth: 0` and a `HEAD~1` fallback when `before` is unreachable after a force-push. Contract and integration tests (Pact, Testcontainers) belong in the gate for the contexts touched, not on every commit.
+The CI workflow runs the same checks (`templates/ci-github.yml`): `brain.mjs check --since` with `fetch-depth: 0` on every PR and every push to `main`, in a PR on the PR head with the merge-base as the base, on a push with `before`; a base missing from the clone after a force-push is fetched, and only without a usable base it falls back to `HEAD~1` with a warning (then only the last commit is checked). CI is the final net for what the commit hook does not see (`modules/hooks.md`). Contract and integration tests (Pact, Testcontainers) belong in the gate for the contexts touched, not on every commit.
