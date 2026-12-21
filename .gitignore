@@ -1,3 +1,5 @@
 .DS_Store
 local-testing/projects/
 */local/
+__pycache__/
+*.pyc

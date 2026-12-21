@@ -1,6 +1,6 @@
 # Judge brief
 
-Send as the judge's prompt in round 1. In later rounds, send only the "Round N" block.
+Send as the judge's prompt in round 1. In later rounds, send only the "Round N" block. Keep the `MODEL-ESCALATION:` line only if a hook in this setup demands it for stronger models (`parallel-harness/modules/worker-briefs.md`, Model Selection).
 
 ## Round 1 prompt
 
