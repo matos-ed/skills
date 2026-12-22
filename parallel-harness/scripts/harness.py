@@ -635,6 +635,9 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                     continue
                 escolhas[t.id] = esc
                 probs = problemas_ficha(root, cfg, t)
+                modelo = _modelo_run(cfg, t, esc)["modelo"]
+                if familia_sem_versao(root, cfg, modelo):
+                    probs = probs + [f"{t.id}: modelo '{modelo}' é uma família e nenhum models.json legível diz a versão"]
                 if probs:
                     # a broken task file wastes an executor; the planner fixes it and runs again
                     for p in probs:
@@ -1580,8 +1583,8 @@ def _json_dados(root: Path, cfg: dict, chave: str, nome: str) -> dict | None:
 
 
 def _versao(modelo: str) -> tuple[int, ...]:
-    """'claude-opus-5-6' -> (5, 6), 'gpt-6.2-sol' -> (6, 2). A date suffix (20261221) is not a version."""
-    return tuple(int(n) for n in re.findall(r"\d+", modelo) if len(n) < 4)
+    """'claude-opus-5-6' -> (5, 6), 'gpt-6.2-sol' -> (6, 2). A date suffix (20261221, 2026-12-21) is not a version."""
+    return tuple(int(n) for n in re.findall(r"\d+", re.sub(r"-\d{4}-?\d{2}-?\d{2}\b", "", modelo)))
 
 
 def _mais_novos(models: dict | None) -> dict[str, str]:
@@ -1594,10 +1597,21 @@ def _mais_novos(models: dict | None) -> dict[str, str]:
     return novos
 
 
+def _familias(root: Path, cfg: dict, models: dict | None = None) -> dict[str, str]:
+    """{familia: newest id}: the project's table first, the skill's own for what it lacks (absent or broken file too)."""
+    models = models or _json_dados(root, cfg, "models_path", "models.json")
+    return {**_mais_novos(_json_dados(root, {}, "models_path", "models.json")), **_mais_novos(models)}
+
+
+def familia_sem_versao(root: Path, cfg: dict, modelo: str) -> bool:
+    """A name without a version ('sol') while no table can say which one it is: it must never reach an executor."""
+    return bool(modelo) and not re.search(r"\d", modelo) and not _familias(root, cfg)
+
+
 def dados_modelos(root: Path, cfg: dict) -> tuple[dict | None, dict | None]:
     """models.json and routing.json. A plan that names a family ('opus') comes back with its newest version."""
     models, routing = _json_dados(root, cfg, "models_path", "models.json"), _json_dados(root, cfg, "routing_path", "routing.json")
-    novos = _mais_novos(models)
+    novos = _familias(root, cfg, models)
     for rota in ((routing or {}).get("classes") or {}).values():
         for p in (rota.get("planos") or []) + ([rota["fallback"]] if rota.get("fallback") else []):
             p["modelo"] = novos.get(p.get("modelo", ""), p.get("modelo", ""))
@@ -1606,7 +1620,7 @@ def dados_modelos(root: Path, cfg: dict) -> tuple[dict | None, dict | None]:
 
 def familias_na_config(root: Path, cfg: dict) -> None:
     """The same for the config: modelo_padrao and modelos.<tipo>.modelo may name a family. Exact ids stay as written."""
-    novos = _mais_novos(_json_dados(root, cfg, "models_path", "models.json"))
+    novos = _familias(root, cfg)
     alvos = [(cfg, "modelo_padrao")] + [(m, "modelo") for m in cfg.get("modelos", {}).values() if isinstance(m, dict)]
     for d, k in alvos:
         if d.get(k) in novos:
@@ -1638,7 +1652,19 @@ def _fora_da_tabela(models: dict) -> list[str]:
                     txt = f.read().decode("utf-8", "replace")
             except OSError:
                 continue
-            vistos |= set(re.findall(r'"model"\s*:\s*"((?:claude|gpt)-[\w.\-]+)(?:\[\w+\])?"', txt))
+            for linha in txt.splitlines():
+                if '"model"' not in linha:
+                    continue
+                try:
+                    d = json.loads(linha)
+                except json.JSONDecodeError:
+                    continue  # the first line of the tail is usually cut
+                # where a run records its model: message.model (Claude Code), payload.model (Codex)
+                for campo in ("message", "payload"):
+                    v = d.get(campo) if isinstance(d, dict) else None
+                    m = re.match(r"(?:claude|gpt)-[\w.\-]+", str(v.get("model") or "")) if isinstance(v, dict) else None
+                    if m:
+                        vistos.add(m.group(0))
     out = []
     for m in sorted(vistos - conhecidos):
         fam = next((f for f in novos if f in re.split(r"[-.]", m)), "")
