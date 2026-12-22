@@ -157,7 +157,10 @@ test('a stale tokens.json is a warning in --check, brain check and the gate, nev
     const g = await runGate(repo.root);
     assert.equal(t.status, 0, t.stdout + t.stderr);
     assert.equal(g.status, 0, g.stdout + g.stderr);
-    return [t.stderr, JSON.stringify(JSON.parse(b.stdout).warnings), readFileSync(join(repo.root, '.gate/logs/tokens.log'), 'utf8')];
+    const j = await runTokens(repo.root, '--check', '--json');
+    assert.equal(j.status, 0);
+    JSON.parse(j.stdout);
+    return [t.stderr, JSON.stringify(JSON.parse(b.stdout).warnings), g.stdout, j.stderr];
   };
   const STALE = /tokens\.json is out of date \(docs\/SPEC\.md\); run `node tools\/project-setup\/tokens\.mjs`/;
   for (const o of await outputs()) assert.doesNotMatch(o, /out of date/, 'no tokens.json yet: nothing to compare');
@@ -173,4 +176,17 @@ test('a stale tokens.json is a warning in --check, brain check and the gate, nev
   assert.match((await outputs())[0], /out of date/);
   await runTokens(repo.root);
   for (const o of await outputs()) assert.doesNotMatch(o, /out of date/);
+});
+
+test('brain check --staged says nothing about tokens.json, and a file that cannot be measured does not break brain check', async () => {
+  const repo = makeRepo();
+  assert.equal((await run(BRAIN, ['build'], repo.root)).status, 0);
+  write(repo.root, 'docs/brain/tokens.json', '{}');
+  repo.commit('stale tokens.json');
+  const full = await run(BRAIN, ['check'], repo.root);
+  assert.match(full.stdout + full.stderr, /TOKENS_STALE/);
+  const staged = await run(BRAIN, ['check', '--staged', '--message', 'x'], repo.root);
+  assert.doesNotMatch(staged.stdout + staged.stderr, /TOKENS_STALE|out of date/);
+  write(repo.root, 'docs/brain/brain.config.json', JSON.stringify({ ...JSON.parse(readFileSync(join(repo.root, 'docs/brain/brain.config.json'), 'utf8')), budgets: { files: { docs: 10 } } }));
+  assert.notEqual((await run(BRAIN, ['check'], repo.root)).status, 3);
 });

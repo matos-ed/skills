@@ -34,6 +34,20 @@ test('impact order: depends_on, then emits, then reverse edges; ties by id', () 
   assert.deepEqual(d2.blocks.map((b) => [b.id, b.depth]).at(-1), ['far', 2]);
 });
 
+test('impact: the default budget is 10200 characters in the ratio in use', () => {
+  const long = 'x'.repeat(2000);
+  const nodes = ['b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id, prefix: id.toUpperCase().repeat(3), code: ['src/a.js'], rules: [`- **${id.toUpperCase().repeat(3)}-001** ${long}. → \`src/a.js\``] }));
+  const a = { id: 'a', prefix: 'AAA', depends_on: nodes.map((n) => n.id), code: ['src/a.js'], rules: rule('AAA', 'src/a.js') };
+  const at = (charsPerToken) => {
+    const [n, cfg] = load(makeRepo({ nodes: [a, ...nodes], files: { 'src/a.js': 'x\n' }, config: { ...CONFIG, budgets: { charsPerToken } } }));
+    const fixed = impact(n, cfg, 'a', { budget: Math.round(10200 / charsPerToken) });
+    assert.ok(fixed.omitted.length > 0 && fixed.blocks.length > 1, 'the budget must cut something');
+    assert.deepEqual(impact(n, cfg, 'a').omitted, fixed.omitted);
+    return fixed.omitted;
+  };
+  assert.deepEqual(at(2.1), at(3.4));
+});
+
 test('impact: the target is whole (rules + divergences); neighbours carry the divergence count', () => {
   const [nodes, cfg] = load(repo());
   const r = impact(nodes, cfg, 'a');

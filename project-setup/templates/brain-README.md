@@ -54,7 +54,7 @@ Model: `nodes/` already in this folder, or `templates/node.md` in the project-se
 - Integrations mirror the frontmatter: one `→` per `depends_on`, one `⇢` per `emits`.
 - History keeps the 5 latest changes; the rest is in git and the ledger.
 - `verified: <short sha>`: the commit at which every rule of the node was last confirmed against the code (`brain stale` uses it).
-- Budget: 1300 estimated tokens per node; if over, split the node.
+- Budget: 2105 estimated tokens per node (about 4400 characters); if over, split the node.
 - Divergences are gaps between spec and code and open questions about a rule. Roadmap and pending work go to the ledger.
 
 ## When to update

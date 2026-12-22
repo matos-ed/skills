@@ -58,7 +58,7 @@ function builtinTokens(root, config) {
   lines.push(`tokens: ${m.budgets.results.length - failed.length}/${m.budgets.results.length} budgets ok; typical ${m.scenarios.typical.tokens}, naive ${m.scenarios.naive.tokens}`);
   const stale = staleTokens(root, config, m);
   if (stale) lines.push(`! ${stale}`);
-  return { ok: failed.length === 0, ms: Date.now() - t0, text: `${lines.join('\n')}\n` };
+  return { ok: failed.length === 0, stale, ms: Date.now() - t0, text: `${lines.join('\n')}\n` };
 }
 
 /** Step/eval names must map to distinct log files (case-insensitive: Windows). */
@@ -161,6 +161,7 @@ export async function runGate(root, config, flags, argv = []) {
     if (step.run === '@brain-check' || step.run === '@tokens') {
       const r = step.run === '@tokens' ? builtinTokens(root, config) : builtinBrainCheck(root, config, effBase, flags.phase, logFile);
       writeFileSync(logFile, r.text);
+      if (r.stale) notes.push(r.stale); // a passing step shows no log: say it in the summary
       if (verbose) process[json ? 'stderr' : 'stdout'].write(r.text);
       rec.ms = r.ms;
       rec.status = r.ok ? 'ok' : 'failed';

@@ -48,6 +48,7 @@ Output lines are `x [CODE] file: message` (error, blocks), `! [CODE] ...` (warni
 |---|---|---|
 | `SKILL_COPY_EDITED` (warning) | This skill copy was edited in place, or its `MANIFEST.json` is missing a file, is not valid JSON or has another shape. | Change the template in the `project-setup` skill and reinstall (`install-skill.mjs --apply`). |
 | `SKILL_COPY_VERSION` (warning) | This copy is older than the scripts in the project. | Reinstall the skill copy. |
+| `TOKENS_STALE` (warning) | The committed `tokens.json` no longer matches the files it measures. | Run the tokens command the message names and commit the file. |
 
 ## The hook did not check the commit
 

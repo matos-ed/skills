@@ -125,10 +125,15 @@ export function tokensDocument(m) {
 }
 
 /** Why the committed tokens.json no longer describes the files ('' when it does, or when there is none). */
-export function staleTokens(root, config, m = measureRepo(root, config)) {
+export function staleTokens(root, config, measured) {
   const rel = `${toPosix(config.paths.brain)}/tokens.json`;
   if (!existsSync(join(root, rel))) return '';
-  const doc = tokensDocument(m);
+  let doc;
+  try {
+    doc = tokensDocument(measured ?? measureRepo(root, config));
+  } catch {
+    return ''; // a file that cannot be measured is for tokens.mjs to report, not for `brain check`
+  }
   let old;
   try {
     old = JSON.parse(readText(join(root, rel)));
@@ -204,9 +209,9 @@ async function main(argv) {
     console.log(`saving  ${savingPct}%`);
     for (const r of failed) console.error(`x ${r.target}: ${r.tokens} > ${r.limit}`);
     console.log(`budgets: ${m.budgets.results.length - failed.length}/${m.budgets.results.length} ok`);
-    const stale = flags.check ? staleTokens(root, config, m) : '';
-    if (stale) console.error(`! ${stale}`);
   }
+  const stale = flags.check ? staleTokens(root, config, m) : '';
+  if (stale) console.error(`! ${stale}`);
 
   if (!flags['dry-run'] && !flags.check) {
     writeJsonSorted(target, doc);
