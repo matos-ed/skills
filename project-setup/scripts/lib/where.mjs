@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // File -> nodes (`where`) and rule <-> test coverage (`[PFX-NNN]` cited in test files).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // End to end: real `git commit` through the commit-msg hook installed by install-hooks.mjs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

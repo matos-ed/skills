@@ -58,3 +58,7 @@ Delete the old brain/tokens/hooks/gate sources and their dependencies only after
 - `.gate/report.json` `waiver` gains `commits`.
 - Exit code 3 = unexpected failure (was an uncaught exception, exit 1); config `paths.*` outside the repo is a config error.
 - New files to copy: `hooks/`, `bin/`, `install-hooks.mjs`, `install-skill.mjs`, `lib/{source,waiver,where,stale,manifest}.mjs`.
+
+## Coming from v0.2: token ratio
+
+v0.3 counts 2.1 characters per token; v0.2 counted 3.4, so it showed files about 1.6 times smaller than they are. In `brain.config.json` set `budgets.charsPerToken` to 2.1 **and** multiply every token limit in `budgets` by 3.4 / 2.1, rounding up (`node` 1300 → 2105, `index` 2000 → 3240, `typical` 12000 → 19430, `files` 2500 → 4050); `divergences` is a count and stays. The allowed size does not change. Then run `tokens.mjs` and commit `tokens.json`. A config that keeps `charsPerToken: 3.4` with its old limits behaves as before.

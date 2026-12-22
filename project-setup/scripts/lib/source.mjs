@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // Where the brain files are read from: the worktree (default), the git index (`check --staged`:
 // what the commit about to be made records) or a commit (the base of a comparison).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

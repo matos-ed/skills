@@ -27,12 +27,12 @@
   "tests": { "patterns": ["**/*.test.*", "**/*.spec.*"] },
   "impact": { "hubs": [] },
   "budgets": {
-    "charsPerToken": 3.4,
-    "node": 1300,
-    "index": 2000,
-    "typical": 12000,
+    "charsPerToken": 2.1,
+    "node": 2105,
+    "index": 3240,
+    "typical": 19430,
     "divergences": 5,
-    "files": { "CLAUDE.md": 2500, "docs/ledger/STATUS.md": 1500 }
+    "files": { "CLAUDE.md": 4050, "docs/ledger/STATUS.md": 2430 }
   },
   "domainPaths": ["src"],
   "format": null,

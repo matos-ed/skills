@@ -1,10 +1,10 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // Token estimates for the context files an agent loads, scenarios (typical vs naive) and budgets.
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { findRoot, loadConfig } from './lib/config.mjs';
 import { EXIT, parseArgs, runCli, UsageError } from './lib/cli.mjs';
-import { estimateTokens, normalizeEol, readText, toPosix, VERSION, writeJsonSorted } from './lib/fsutil.mjs';
+import { estimateTokens, normalizeEol, readText, stringifyJsonSorted, toPosix, VERSION, writeJsonSorted } from './lib/fsutil.mjs';
 import { isMain } from './gate-lib.mjs';
 
 const USAGE = `usage: tokens.mjs [--json] [--out-dir <dir>] [--dry-run] [--check] [--exact [--model <id>]] [--root <dir>] [--config <file>]
@@ -124,6 +124,26 @@ export function tokensDocument(m) {
   return { files: m.files, scenarios: m.scenarios, budgets: m.budgets, method: m.method };
 }
 
+/** Why the committed tokens.json no longer describes the files ('' when it does, or when there is none). */
+export function staleTokens(root, config, m = measureRepo(root, config)) {
+  const rel = `${toPosix(config.paths.brain)}/tokens.json`;
+  if (!existsSync(join(root, rel))) return '';
+  const doc = tokensDocument(m);
+  let old;
+  try {
+    old = JSON.parse(readText(join(root, rel)));
+  } catch {
+    old = null;
+  }
+  const same = (a, b) => stringifyJsonSorted({ v: a ?? null }) === stringifyJsonSorted({ v: b ?? null });
+  // Only the keys this script writes: a project may add its own next to them.
+  if (old && Object.keys(doc).every((k) => same(old[k], doc[k]))) return '';
+  const paths = [...new Set([...Object.keys(old?.files ?? {}), ...Object.keys(doc.files)])].sort();
+  const changed = paths.filter((p) => !same(old?.files?.[p], doc.files[p]));
+  const what = changed.length ? `${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ` and ${changed.length - 3} more` : ''}` : 'budgets or scenarios';
+  return `${rel} is out of date (${what}); run \`${config.commands.tokens}\``;
+}
+
 async function main(argv) {
   if (argv[0] === 'version') {
     console.log(`project-setup ${VERSION}`);
@@ -184,6 +204,8 @@ async function main(argv) {
     console.log(`saving  ${savingPct}%`);
     for (const r of failed) console.error(`x ${r.target}: ${r.tokens} > ${r.limit}`);
     console.log(`budgets: ${m.budgets.results.length - failed.length}/${m.budgets.results.length} ok`);
+    const stale = flags.check ? staleTokens(root, config, m) : '';
+    if (stale) console.error(`! ${stale}`);
   }
 
   if (!flags['dry-run'] && !flags.check) {

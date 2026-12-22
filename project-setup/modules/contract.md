@@ -8,7 +8,7 @@ The node format, the `--staged` check and the hooks follow the brain of the orac
 
 - Node ≥ 18, ES modules, **no dependencies** (only `node:*` built-ins; `--exact` uses the native `fetch`). Tests use `node:test` + `node:assert`; run from `scripts/` with `node --test "test/*.test.mjs"`.
 - Files: `scripts/{brain,gate,tokens,install-hooks,install-skill}.mjs`, shared code in `scripts/lib/*.mjs`, shell in `scripts/hooks/{commit-msg,find-node.sh,find-node.cmd}` and `scripts/bin/{brain,brain.cmd}`, tests in `scripts/test/`.
-- Every script starts with `// project-setup v0.2.0` (`# ...` in sh, `rem` in cmd) and supports `version` (prints `project-setup 0.2.0`).
+- Every script starts with `// project-setup v0.3.0` (`# ...` in sh, `rem` in cmd) and supports `version` (prints `project-setup 0.3.0`).
 - Paths are always normalized to `/` internally and in output. Messages are in English, each error and warning with a code.
 - Repo root = nearest ancestor containing `docs/brain/brain.config.json`, else `--root <dir>`. All CLIs accept `--config <file>` (with no `--root`, the current directory is the root).
 - Presets are merged by the setup step (the agent writes the final config); the scripts read only `brain.config.json`.
@@ -34,7 +34,7 @@ The node format, the `--staged` check and the hooks follow the brain of the orac
   "index": { "mermaid": "overview" },
   "tests": { "patterns": ["**/*.test.ts", "**/*.test.tsx"] },
   "impact": { "hubs": ["platform-auth"] },
-  "budgets": { "charsPerToken": 3.4, "node": 1300, "index": 2000, "typical": 12000, "divergences": 5, "files": { "CLAUDE.md": 2500, "docs/ledger/STATUS.md": 1500 } },
+  "budgets": { "charsPerToken": 2.1, "node": 2105, "index": 3240, "typical": 19430, "divergences": 5, "files": { "CLAUDE.md": 4050, "docs/ledger/STATUS.md": 2430 } },
   "domainPaths": ["packages/core/src"],
   "format": null,
   "tokens": {
@@ -112,7 +112,7 @@ brain.mjs check   [--since <ref>] [--phase] [--json] [--quiet]
 brain.mjs check   --staged [--message-file <file> | --message <text>] [--amend] [--json] [--quiet]
 brain.mjs where   <path>... [--json]
 brain.mjs stale   [<id>...] [--json]
-brain.mjs impact  <id> [--depth 1] [--budget 3000] [--exclude <id,id>]... [--include-hubs] [--json]
+brain.mjs impact  <id> [--depth 1] [--budget 4857] [--exclude <id,id>]... [--include-hubs] [--json]
 brain.mjs touched --since <ref> [--json]
 brain.mjs version
 ```

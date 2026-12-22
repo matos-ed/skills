@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // End-of-phase gate: runs the configured steps, logs to .gate/logs, prints a summary only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import {
   anyMatch, checkService, evaluateReport, isMain, ledgerEntry, localDate, readPhaseBase,
   runLogged, seconds, shortHead, substitute, tailLines, phaseNumber,
 } from './gate-lib.mjs';
-import { measureRepo } from './tokens.mjs';
+import { measureRepo, staleTokens } from './tokens.mjs';
 
 const USAGE = `usage: gate.mjs [--phase <Fxx>] [--since <ref>] [--evals] [--skip <flag>]... [--verbose] [--json]
                 [--root <dir>] [--config <file>]
@@ -56,6 +56,8 @@ function builtinTokens(root, config) {
   const failed = m.budgets.results.filter((r) => !r.pass);
   const lines = failed.map((r) => `x ${r.target}: ${r.tokens} > ${r.limit}`);
   lines.push(`tokens: ${m.budgets.results.length - failed.length}/${m.budgets.results.length} budgets ok; typical ${m.scenarios.typical.tokens}, naive ${m.scenarios.naive.tokens}`);
+  const stale = staleTokens(root, config, m);
+  if (stale) lines.push(`! ${stale}`);
   return { ok: failed.length === 0, ms: Date.now() - t0, text: `${lines.join('\n')}\n` };
 }
 

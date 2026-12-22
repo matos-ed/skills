@@ -1,5 +1,5 @@
 #!/bin/sh
-# project-setup v0.2.0
+# project-setup v0.3.0
 # Launcher for projects without a package.json (Python, Go...) or with node off PATH:
 #   sh tools/project-setup/bin/brain <command> [args]
 # `gate`, `tokens`, `install-hooks` and `install-skill` run their own script; anything else goes to

@@ -1,5 +1,5 @@
 @echo off
-rem project-setup v0.2.0
+rem project-setup v0.3.0
 rem Called (call "%~dp0find-node.cmd") by bin\brain.cmd. Sets NODE to a node.exe even when node is
 rem not on PATH. Order: PATH, %NVM_SYMLINK%, the newest version in %NVM_HOME% or
 rem %LOCALAPPDATA%\nvm, %ProgramFiles%\nodejs. NODE stays undefined when none is found.

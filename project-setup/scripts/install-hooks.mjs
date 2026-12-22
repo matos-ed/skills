@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // Installs the brain hooks of this clone. Dry run by default; --apply writes.
 //   git     core.hooksPath -> <this folder>/hooks (commit-msg), LF line endings (sh scripts and
 //           generated brain files), executable bit

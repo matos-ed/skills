@@ -24,7 +24,7 @@ Frontmatter keys (strict): `id` (= file name), `title`, `module` (key of `module
 - Integrations mirror the frontmatter both ways: one `- → target` per `depends_on`, one `- ⇢ target` per `emits`.
 - History keeps the 5 latest entries; older ones live in git and the ledger. Cite the ledger entry id (`F12-003`).
 - Write rules in testable form, and name the test after the rule (`[PFX-NNN] ...`): `where` and `check` link rule and test.
-- Budget: 1300 estimated tokens per node (`budgets.node`); over it, split the node.
+- Budget: 2105 estimated tokens per node (about 4400 characters; `budgets.node`); over it, split the node.
 
 ## A node is a hint; the code wins
 

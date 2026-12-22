@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // MANIFEST.json of the brain skill copied into a project: version stamp plus sha256 per file, so
 // `check` can tell when a copy was edited in place or is older than the scripts.
 import { existsSync, readFileSync } from 'node:fs';

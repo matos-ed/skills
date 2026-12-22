@@ -4,9 +4,9 @@ Measure before claiming savings.
 
 ## Static (`tokens.mjs`)
 
-Estimate = `ceil(chars / charsPerToken)` (default 3.4). It covers config `budgets.files`, INDEX, every node, every phase file, and the files in the scenarios.
+Estimate = `ceil(chars / charsPerToken)` (default 2.1, measured on Portuguese brains read by Claude 5 models; English prose runs higher, so set `budgets.charsPerToken` if the project measured its own). It covers config `budgets.files`, INDEX, every node, every phase file, and the files in the scenarios.
 
-- **Budgets**: `node` 1300, `index` 2000, plus per-file limits such as `CLAUDE.md` 2500 and `STATUS.md` 1500. `tokens.mjs --check` only checks budgets (does not write `tokens.json`) and exits 1 on a breach; the gate's `@tokens` step uses it.
+- **Budgets**: `node` 2105, `index` 3240, plus per-file limits such as `CLAUDE.md` 4050 and `STATUS.md` 2430. A limit only means something together with the ratio: change both or neither. `tokens.mjs --check` only checks budgets (does not write `tokens.json`) and exits 1 on a breach; the gate's `@tokens` step uses it. When the committed `tokens.json` no longer matches the files, `--check`, the gate and `brain.mjs check` (`TOKENS_STALE`) warn without failing: run `tokens.mjs` and commit the file.
 - **Scenarios**: `tokens.typical` (what a task loads: CLAUDE.md, INDEX, `@largestNodes:2`, STATUS, `@largestPhase`) vs `tokens.naive` (CLAUDE.md + whole spec + roadmap) gives `{typical, naive, savingPct}` in `tokens.json`.
 - `budgets.typical` (optional) puts a ceiling on the `typical` scenario itself, so the sum cannot creep up while each file stays under its own budget.
 - It is an estimate of size, not of cost: it says nothing about whether the agent answers correctly.

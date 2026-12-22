@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -282,7 +282,7 @@ test('built-in @tokens and @brain-check run in-process', async () => {
   );
   let r = await runGate(repo.root);
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /CLAUDE\.md: 118 > 10/);
+  assert.match(r.stdout, /CLAUDE\.md: 191 > 10/);
   write(repo.root, 'CLAUDE.md', 'short');
   r = await runGate(repo.root);
   assert.equal(r.status, 0, r.stdout);
@@ -306,7 +306,7 @@ test('usage errors exit 2; version works', async () => {
   assert.equal((await runGate(repo.root, '--since', 'no-such-ref-xyz')).status, 2);
   const v = await runGate(repo.root, 'version');
   assert.equal(v.status, 0);
-  assert.equal(v.stdout.trim(), 'project-setup 0.2.0');
+  assert.equal(v.stdout.trim(), 'project-setup 0.3.0');
 });
 
 test('skipped steps have no log, stale logs are cleaned, service failure records elapsed time', async () => {

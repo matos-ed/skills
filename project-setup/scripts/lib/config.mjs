@@ -1,7 +1,7 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { normPath, toPosix } from './fsutil.mjs';
+import { CHARS_PER_TOKEN, normPath, toPosix } from './fsutil.mjs';
 
 export const CONFIG_REL = 'docs/brain/brain.config.json';
 
@@ -179,10 +179,12 @@ export function loadConfig(root, configPath, { text, label } = {}) {
   const impact = { hubs: strList(rawImpact.hubs, 'impact.hubs', (x) => x.trim()) };
 
   const b = isObj(raw.budgets) ? raw.budgets : {};
+  const charsPerToken = num(b.charsPerToken, 'budgets.charsPerToken', CHARS_PER_TOKEN);
   const budgets = {
-    charsPerToken: num(b.charsPerToken, 'budgets.charsPerToken', 3.4),
-    node: num(b.node, 'budgets.node', 1300),
-    index: num(b.index, 'budgets.index', 2000),
+    charsPerToken,
+    // The defaults are sizes (4420 and 6800 characters) told in tokens of the ratio in use.
+    node: num(b.node, 'budgets.node', Math.round(4420 / charsPerToken)),
+    index: num(b.index, 'budgets.index', Math.round(6800 / charsPerToken)),
     typical: num(b.typical, 'budgets.typical', null),
     divergences: num(b.divergences, 'budgets.divergences', 5),
     files: isObj(b.files) ? { ...b.files } : {},

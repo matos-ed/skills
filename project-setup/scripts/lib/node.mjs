@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { parseYaml, YamlError } from './yaml.mjs';
 import { normPath } from './fsutil.mjs';
 import { worktreeSource } from './source.mjs';

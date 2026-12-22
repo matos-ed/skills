@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

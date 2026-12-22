@@ -1,7 +1,8 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { staleTokens } from './tokens.mjs';
 import { runCheck, domainOrphans, expectedGenerated, touchedNodes } from './lib/check.mjs';
 import { CONFIG_REL, findRoot, loadConfig } from './lib/config.mjs';
 import { EXIT, failure, parseArgs, printReport, UsageError } from './lib/cli.mjs';
@@ -19,7 +20,7 @@ const USAGE = `usage:
   brain.mjs check   --staged [--message-file <file> | --message <text>] [--amend] [--json] [--quiet]
   brain.mjs where   <path>... [--json]
   brain.mjs stale   [<id>...] [--json]
-  brain.mjs impact  <id> [--depth 1] [--budget 3000] [--exclude <id,id>] [--include-hubs] [--json]
+  brain.mjs impact  <id> [--depth 1] [--budget 4857] [--exclude <id,id>] [--include-hubs] [--json]
   brain.mjs touched --since <ref> [--json]
   brain.mjs version
 common: [--root <dir>] [--config <file>]`;
@@ -121,6 +122,8 @@ function cmdCheck(args) {
   }
   const result = runCheck(root, config, { since: flags.since, phase: !!flags.phase, staged, coverage: !flags.quiet });
   result.notices.unshift(...preNotices);
+  const stale = flags.staged ? '' : staleTokens(root, config);
+  if (stale) result.warnings.push({ node: `${config.paths.brain}/tokens.json`, code: 'TOKENS_STALE', message: stale });
   result.loud = preNotices; // shown even with --quiet (the hook): the config was not the commit's
   return printReport(result, { json: !!flags.json, quiet: !!flags.quiet, label: 'brain:check', extra: ` in ${result.nodeCount} node(s)` });
 }
@@ -183,9 +186,9 @@ function cmdImpact(args) {
   const { flags, positionals } = parseArgs(args, { booleans: ['json', 'include-hubs'], strings: ['depth', 'budget', ...COMMON], repeatable: ['exclude'] });
   if (positionals.length !== 1) throw new UsageError('impact needs exactly one <id>');
   const depth = flags.depth === undefined ? 1 : Number(flags.depth);
-  const budget = flags.budget === undefined ? 3000 : Number(flags.budget);
+  const budget = flags.budget === undefined ? undefined : Number(flags.budget);
   if (!Number.isInteger(depth) || depth < 0) throw new UsageError('--depth must be a non-negative integer');
-  if (!Number.isFinite(budget) || budget <= 0) throw new UsageError('--budget must be a positive number');
+  if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) throw new UsageError('--budget must be a positive number');
   const { root, config } = context(flags);
   const { nodes } = loadNodes(root, config);
   const exclude = [...(flags['include-hubs'] ? [] : config.impact.hubs), ...(flags.exclude ?? []).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean)];

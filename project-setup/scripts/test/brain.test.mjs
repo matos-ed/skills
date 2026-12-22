@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -338,7 +338,10 @@ test('config defaults and validation', () => {
   assert.equal(c.prefixPattern, '^[A-Z]{3}$');
   assert.equal(c.waiver, 'Brain: n/a');
   assert.equal(c.anchorMode, 'substring');
-  assert.deepEqual([c.budgets.charsPerToken, c.budgets.node, c.budgets.index], [3.4, 1300, 2000]);
+  assert.deepEqual([c.budgets.charsPerToken, c.budgets.node, c.budgets.index], [2.1, 2105, 3238]);
+  write(root, 'docs/brain/brain.config.json', JSON.stringify({ ...CONFIG, budgets: { charsPerToken: 3.4 } }));
+  const old = loadConfig(root).budgets; // a config from v0.2 keeps the limits it had
+  assert.deepEqual([old.charsPerToken, old.node, old.index], [3.4, 1300, 2000]);
   assert.equal(findRoot(join(root, 'docs'), undefined), root);
   write(root, 'docs/brain/brain.config.json', '{"anchorMode":"x"}');
   assert.throws(() => loadConfig(root), ConfigError);
@@ -404,7 +407,7 @@ function cli(root, ...args) {
 
 test('CLI: version, usage errors, exit codes, --json', () => {
   const root = makeRepo();
-  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.2.0');
+  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.3.0');
   assert.equal(cli(root, 'nope').code, 2);
   assert.equal(cli(root, 'check', '--bogus').code, 2);
   assert.equal(cli(root, 'impact').code, 2);

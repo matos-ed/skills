@@ -1,5 +1,5 @@
 #!/bin/sh
-# project-setup v0.2.0
+# project-setup v0.3.0
 # git commit-msg hook: runs `brain.mjs check --staged` on what the commit records (the index git
 # hands to hooks, so `commit -a`, `commit <paths>`, aliases and editor commits are all covered) and
 # on the final message, where the waiver trailer lives.

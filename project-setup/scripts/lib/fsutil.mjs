@@ -1,9 +1,9 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** Path with forward slashes (form used in nodes, git and reports). */
 export function toPosix(p) {
@@ -76,8 +76,14 @@ export function writeJsonSorted(path, obj) {
   writeText(path, stringifyJsonSorted(obj));
 }
 
+/**
+ * Characters per token of a brain, measured on real sessions (Portuguese nodes and INDEX, Claude 5
+ * models, 2026-12: median 2.1). The earlier 3.4 showed files about 1.6 times smaller than they are.
+ */
+export const CHARS_PER_TOKEN = 2.1;
+
 /** Estimated tokens: ceil(chars / charsPerToken). An estimate, not a tokenizer. */
-export function estimateTokens(text, charsPerToken = 3.4) {
+export function estimateTokens(text, charsPerToken = CHARS_PER_TOKEN) {
   if (!text || text.length === 0) return 0;
   return Math.ceil(text.length / charsPerToken);
 }

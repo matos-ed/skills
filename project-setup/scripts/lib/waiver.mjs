@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // The waiver is a trailer: `Brain: n/a` (every node) or `Brain: n/a (id, id)` (those nodes), alone
 // on its own line, starting at column 0. A mention inside prose, a quote or a comment is not a
 // waiver. A waiver covers only the files of the commit whose message carries it.

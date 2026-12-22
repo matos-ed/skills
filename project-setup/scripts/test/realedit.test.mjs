@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 // A node only counts as updated when Rules or History really changed.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';

@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import { estimateTokens, stringifyJsonSorted } from './fsutil.mjs';
 
 function byId(a, b) {
@@ -153,7 +153,7 @@ const EDGE_RANK = { depends_on: 0, emits: 1, dependent: 2, emitter: 3 };
  * rules and the divergence count. A node is printed whole or omitted, never cut.
  * Returns {found, blocks:[{id, text, depth, via, divergences}], omitted:[ids], excluded:[ids]}.
  */
-export function impact(nodes, config, id, { depth = 1, budget = 3000, exclude = [] } = {}) {
+export function impact(nodes, config, id, { depth = 1, budget = Math.round(10200 / config.budgets.charsPerToken), exclude = [] } = {}) {
   const byIdMap = new Map(nodes.map((n) => [n.frontmatter.id, n]));
   if (!byIdMap.has(id)) return { found: false, blocks: [], omitted: [], excluded: [] };
   const skip = new Set(exclude.filter((x) => x !== id));

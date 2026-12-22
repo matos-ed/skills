@@ -1,4 +1,4 @@
-// project-setup v0.2.0
+// project-setup v0.3.0
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createExactCounter, DEFAULT_COUNT_MODEL, expandScenario } from '../tokens.mjs';
-import { makeRepo, runTokens, TOKENS, write } from './fixtures/gate-helpers.mjs';
+import { BRAIN, makeRepo, run, runGate, runTokens, TOKENS, write } from './fixtures/gate-helpers.mjs';
 
 const tok = (chars) => Math.ceil(chars / 3.4);
 const CONFIG = {
@@ -101,7 +101,7 @@ test('CRLF files count the same as LF', async () => {
 test('usage errors exit 2; version works; macro expansion unit', async () => {
   const repo = makeRepo(CONFIG, FILES);
   assert.equal((await runTokens(repo.root, '--nope')).status, 2);
-  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.2.0');
+  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.3.0');
   const m = { nodes: [{ path: 'n/a', tokens: 1 }, { path: 'n/b', tokens: 5 }], phases: [{ path: 'p/1', tokens: 2 }] };
   assert.deepEqual(expandScenario(['x', '@largestNodes:1', '@largestPhase', 'x'], m), ['x', 'n/b', 'p/1']);
   assert.deepEqual(expandScenario(['@largestPhase'], { nodes: [], phases: [] }), []);
@@ -147,4 +147,30 @@ test('--exact without ANTHROPIC_API_KEY falls back to the estimates and sends no
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /i --exact: ANTHROPIC_API_KEY is not set; showing estimates only\./);
   assert.doesNotMatch(r.stdout, /API~/);
+});
+
+test('a stale tokens.json is a warning in --check, brain check and the gate, never a failure', async () => {
+  const repo = makeRepo({ ...CONFIG, gate: { steps: [{ name: 'tokens', run: '@tokens' }] } }, FILES);
+  const outputs = async () => {
+    const t = await runTokens(repo.root, '--check');
+    const b = await run(BRAIN, ['check', '--json'], repo.root);
+    const g = await runGate(repo.root);
+    assert.equal(t.status, 0, t.stdout + t.stderr);
+    assert.equal(g.status, 0, g.stdout + g.stderr);
+    return [t.stderr, JSON.stringify(JSON.parse(b.stdout).warnings), readFileSync(join(repo.root, '.gate/logs/tokens.log'), 'utf8')];
+  };
+  const STALE = /tokens\.json is out of date \(docs\/SPEC\.md\); run `node tools\/project-setup\/tokens\.mjs`/;
+  for (const o of await outputs()) assert.doesNotMatch(o, /out of date/, 'no tokens.json yet: nothing to compare');
+  await runTokens(repo.root);
+  for (const o of await outputs()) assert.doesNotMatch(o, /out of date/);
+  // keys a project adds next to the script's own do not count
+  write(repo.root, 'docs/brain/tokens.json', JSON.stringify({ ...doc(repo.root), project: 1 }));
+  for (const o of await outputs()) assert.doesNotMatch(o, /out of date/);
+  write(repo.root, 'docs/SPEC.md', 'z'.repeat(3000));
+  for (const o of await outputs()) assert.match(o, STALE);
+  assert.match((await outputs())[1], /TOKENS_STALE/);
+  write(repo.root, 'docs/brain/tokens.json', '{broken');
+  assert.match((await outputs())[0], /out of date/);
+  await runTokens(repo.root);
+  for (const o of await outputs()) assert.doesNotMatch(o, /out of date/);
 });
