@@ -3,7 +3,8 @@
     "Classe de tarefa → como escolher modelo e esforço. Ler modules/models.md.",
     "piso_index null = a escolha por piso está desligada e valem os planos, na ordem. Ao pôr um piso, ele é comparado só com entradas 'medido' de index_metodologia.",
     "planos: lista ordenada; o harness usa o primeiro cujo executor está disponível (habilitado na config e sem cota estourada). O 2º plano é sempre de outro executor, senão nunca seria alcançado.",
-    "Os planos são PONTO DE PARTIDA, a validar com o `harness.py retro` do projeto antes de fixar. Origem: sugestão do relatório de 2026-12-20 (família e esforço) e pedido do usuário (planos Claude para quando o Codex não estiver disponível). gpt-6.2-sol é o modelo do Codex já usado no setup; trocar aqui quando o retro indicar."
+    "Os planos são PONTO DE PARTIDA, a validar com o `harness.py retro` do projeto antes de fixar. Origem: sugestão do relatório de 2026-12-20 (família e esforço) e pedido do usuário (planos Claude para quando o Codex não estiver disponível). sol é a família do Codex já usada no setup; trocar aqui quando o retro indicar.",
+    "modelo: nome da família (opus, sonnet, haiku, fable, sol...), que o harness troca pela versão mais nova dessa família no models.json. Um id exato (claude-opus-5-5) também vale e fixa a versão."
   ],
   "atualizado_em": "2026-12-22",
   "index_metodologia": "Artificial Analysis Intelligence Index v5.1",
@@ -14,12 +15,12 @@
       "planos": [
         {
           "executor": "claude-code",
-          "modelo": "claude-opus-5-6",
+          "modelo": "opus",
           "esforco": "xhigh"
         },
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "xhigh"
         }
       ],
@@ -31,12 +32,12 @@
       "planos": [
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "high"
         },
         {
           "executor": "claude-code",
-          "modelo": "claude-sonnet-5-5",
+          "modelo": "sonnet",
           "esforco": "high"
         }
       ],
@@ -48,12 +49,12 @@
       "planos": [
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "high"
         },
         {
           "executor": "claude-code",
-          "modelo": "claude-opus-5-6",
+          "modelo": "opus",
           "esforco": "high"
         }
       ],
@@ -65,12 +66,12 @@
       "planos": [
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "medium"
         },
         {
           "executor": "claude-code",
-          "modelo": "claude-sonnet-5-5",
+          "modelo": "sonnet",
           "esforco": "medium"
         }
       ],
@@ -82,12 +83,12 @@
       "planos": [
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "xhigh"
         },
         {
           "executor": "claude-code",
-          "modelo": "claude-opus-5-6",
+          "modelo": "opus",
           "esforco": "xhigh"
         }
       ],
@@ -99,12 +100,12 @@
       "planos": [
         {
           "executor": "claude-code",
-          "modelo": "claude-opus-5-6",
+          "modelo": "opus",
           "esforco": "xhigh"
         },
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "xhigh"
         }
       ],
@@ -116,12 +117,12 @@
       "planos": [
         {
           "executor": "claude-code",
-          "modelo": "claude-sonnet-5-5",
+          "modelo": "sonnet",
           "esforco": "medium"
         },
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "medium"
         }
       ],
@@ -133,12 +134,12 @@
       "planos": [
         {
           "executor": "claude-code",
-          "modelo": "claude-haiku-5-5",
+          "modelo": "haiku",
           "esforco": "medium"
         },
         {
           "executor": "codex",
-          "modelo": "gpt-6.2-sol",
+          "modelo": "sol",
           "esforco": "low"
         }
       ],

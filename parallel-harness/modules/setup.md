@@ -35,7 +35,7 @@
    - `harness_cmd`: how briefs and `proxima` spell the harness command. Default: `python ~/.claude/skills/parallel-harness/scripts/harness.py`, where an installed skill lives.
    - Model routing (optional, `modules/models.md`). Without these keys and without a `classe` on tasks, nothing changes:
      - `modelos`: per task type, either a hand-written `{"executor", "modelo", "esforco"}` or `{"classe": "implementacao"}`;
-     - `modelo_padrao`: the model when nothing else names one; `dispatch_executor`: the executor `run` drives (default `codex`);
+     - `modelo_padrao`: the model when nothing else names one (a family such as `sol` follows its newest version, `modules/models.md`); `dispatch_executor`: the executor `run` drives (default `codex`);
      - `models_path`, `routing_path`: other data files (absolute, `~` or relative to the project root). Default: `data/` next to the skill's `scripts/`;
      - `executores`: `{"codex": true, "claude-code": true}`. An executor set `false` or left out is unavailable; without the key all are enabled;
      - `fallback_automatico` (default `true`) and `executores_cmd`: `run` starts a task on its class's next plan when the dispatch executor is out of quota, e.g. `{"claude-code": "<headless command using {model} {effort} {task_path} {id} {run_dir}>"}`. Same placeholders as `executor`; the user approves this command as they approved the first executor. Without a command for that executor `run` cannot start it: it lists the plan and the `brief` command, warns that `executores_cmd.<executor>` is missing and exits 4. `"fallback_automatico": false` turns the redirect off;

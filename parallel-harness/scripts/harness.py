@@ -1579,8 +1579,74 @@ def _json_dados(root: Path, cfg: dict, chave: str, nome: str) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
+def _versao(modelo: str) -> tuple[int, ...]:
+    """'claude-opus-5-6' -> (5, 6), 'gpt-6.2-sol' -> (6, 2). A date suffix (20261221) is not a version."""
+    return tuple(int(n) for n in re.findall(r"\d+", modelo) if len(n) < 4)
+
+
+def _mais_novos(models: dict | None) -> dict[str, str]:
+    """{familia: exact id of its newest version in models.json}."""
+    novos: dict[str, str] = {}
+    for e in (models or {}).get("entradas", []):
+        f, m = e.get("familia"), e.get("modelo")
+        if f and m and (f not in novos or _versao(m) > _versao(novos[f])):
+            novos[f] = m
+    return novos
+
+
 def dados_modelos(root: Path, cfg: dict) -> tuple[dict | None, dict | None]:
-    return _json_dados(root, cfg, "models_path", "models.json"), _json_dados(root, cfg, "routing_path", "routing.json")
+    """models.json and routing.json. A plan that names a family ('opus') comes back with its newest version."""
+    models, routing = _json_dados(root, cfg, "models_path", "models.json"), _json_dados(root, cfg, "routing_path", "routing.json")
+    novos = _mais_novos(models)
+    for rota in ((routing or {}).get("classes") or {}).values():
+        for p in (rota.get("planos") or []) + ([rota["fallback"]] if rota.get("fallback") else []):
+            p["modelo"] = novos.get(p.get("modelo", ""), p.get("modelo", ""))
+    return models, routing
+
+
+def familias_na_config(root: Path, cfg: dict) -> None:
+    """The same for the config: modelo_padrao and modelos.<tipo>.modelo may name a family. Exact ids stay as written."""
+    novos = _mais_novos(_json_dados(root, cfg, "models_path", "models.json"))
+    alvos = [(cfg, "modelo_padrao")] + [(m, "modelo") for m in cfg.get("modelos", {}).values() if isinstance(m, dict)]
+    for d, k in alvos:
+        if d.get(k) in novos:
+            d[k] = novos[d[k]]
+
+
+def _fora_da_tabela(models: dict) -> list[str]:
+    """Models that ran on this machine and models.json does not have: a newer version of a known family, or a new family.
+
+    Read from the tail of the most recent Claude Code and Codex transcripts; nothing leaves the machine.
+    """
+    novos = _mais_novos(models)
+    conhecidos = {e.get("modelo") for e in models.get("entradas", [])}
+    casa = Path.home()
+    pastas = (Path(os.environ.get("CLAUDE_CONFIG_DIR") or casa / ".claude") / "projects",
+              Path(os.environ.get("CODEX_HOME") or casa / ".codex") / "sessions")
+    vistos: set[str] = set()
+    for pasta in pastas:
+        arqs = []
+        for p in pasta.rglob("*.jsonl") if pasta.is_dir() else ():
+            try:
+                arqs.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+        for _, p in sorted(arqs, key=lambda x: x[0], reverse=True)[:40]:
+            try:
+                with p.open("rb") as f:
+                    f.seek(max(0, f.seek(0, 2) - 262144))
+                    txt = f.read().decode("utf-8", "replace")
+            except OSError:
+                continue
+            vistos |= set(re.findall(r'"model"\s*:\s*"((?:claude|gpt)-[\w.\-]+)(?:\[\w+\])?"', txt))
+    out = []
+    for m in sorted(vistos - conhecidos):
+        fam = next((f for f in novos if f in re.split(r"[-.]", m)), "")
+        if not fam:
+            out.append(f"{m}: rodou nesta máquina e a família não está no models.json")
+        elif _versao(m) > _versao(novos[fam]):
+            out.append(f"{m}: versão mais nova que {novos[fam]}, já rodou nesta máquina e falta no models.json")
+    return out
 
 
 def indisponivel(cfg: dict, executor: str, evs: list[dict]) -> str:
@@ -1620,8 +1686,11 @@ def _por_piso(models: dict, routing: dict, rota: dict, cfg: dict, evs: list[dict
         return None
     met = routing.get("index_metodologia")
     aceitos = {k: v.get("esforcos") for k, v in models.get("executores", {}).items() if isinstance(v, dict)}
+    novos = _mais_novos(models)
     cand = []
     for e in models.get("entradas", []):
+        if e.get("familia") and e.get("modelo") != novos.get(e["familia"]):
+            continue  # a superseded version stays in the file for the cost history only
         if e.get("status") != "medido" or e.get("index") is None or e["index"] < piso or _custo(e) is None:
             continue
         if met and e.get("index_metodologia") != met:
@@ -1791,6 +1860,7 @@ def cmd_modelos(root: Path, cfg: dict, verificar: bool) -> int:
 
 def _modelos_verificar(models: dict, routing: dict, cfg: dict) -> int:
     dias = cfg.get("modelos_validade_dias", 60)
+    novos = _mais_novos(models)
     avisos = []
 
     def velho(data: str) -> bool:
@@ -1803,7 +1873,7 @@ def _modelos_verificar(models: dict, routing: dict, cfg: dict) -> int:
     mets: dict[str, int] = {}
     for e in models.get("entradas", []):
         nome = f"{e.get('modelo')} × {e.get('esforco')}"
-        if velho(e.get("coletado_em")):
+        if velho(e.get("coletado_em")) and e.get("modelo") == novos.get(e.get("familia"), e.get("modelo")):
             avisos.append(f"{nome}: coletado em {e.get('coletado_em') or '?'}, há mais de {dias} dias")
         if e.get("status") != "medido":
             avisos.append(f"{nome}: status '{e.get('status')}' (só 'medido' entra na escolha por piso)")
@@ -1832,6 +1902,7 @@ def _modelos_verificar(models: dict, routing: dict, cfg: dict) -> int:
                 avisos.append(f"classe {classe} plano {i}: {p.get('modelo')} × {p.get('esforco')} não está no models.json")
         if len({p.get("executor") for p in rota.get("planos", [])}) < 2:
             avisos.append(f"classe {classe}: todos os planos no mesmo executor; sem segundo plano se ele ficar indisponível")
+    avisos += _fora_da_tabela(models)
     for a in avisos:
         print(a)
     print(f"modelos verificar: {len(avisos)} avisos")
@@ -2618,6 +2689,7 @@ def main() -> int:
         print("sem .harness/config.json (ver modules/setup.md)")
         return 1
     cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+    familias_na_config(root, cfg)
     tasks = load_tasks(root, cfg)
     if a.cmd == "status":
         est = estados(tasks, read_events(root, cfg), cfg)
