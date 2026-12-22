@@ -5,9 +5,11 @@ executor is `executor_falso.py`. Checkouts use CRLF (core.autocrlf=true), as Git
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -145,8 +147,27 @@ class Repo:
     def wt(self, tid="T-0001") -> Path:
         return self.r / ".harness" / "worktrees" / tid
 
+    def sobras(self, nome: str) -> list[Path]:
+        """The copies the harness kept of a file it reverted or dropped."""
+        return sorted((self.r / ".harness" / "runs" / "sobras").glob(f"*/{nome}"))
+
+    def espera(self, nome: str) -> None:
+        """Wait for a file a process of this project writes in the case's folder."""
+        fim = time.time() + 120
+        while not (self.tmp / nome).exists():
+            if time.time() > fim:
+                raise AssertionError(f"{nome} não apareceu")
+            time.sleep(0.05)
+
     def commits(self) -> int:
         return int(self.git("rev-list", "--count", "main"))
+
+    def libera(self, tid="T-0001", nota="de novo") -> None:
+        """What the planner does to have a stopped task dispatched again."""
+        f = next((self.r / "docs" / "tarefas").glob(f"{tid}-*.md"))
+        s = re.sub(r"(?m)^status: .*$", "status: pronta", f.read_text(encoding="utf-8"), count=1)
+        self.escreve(f"docs/tarefas/{f.name}", s)
+        self.h("log", tid, "devolvida", nota)
 
     def resgates(self, tid="T-0001") -> list[str]:
         return self.git("for-each-ref", "--format=%(refname:short)", f"refs/heads/resgate/{tid}-*").split()

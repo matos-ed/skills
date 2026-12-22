@@ -181,10 +181,130 @@ class NadaSePerde(unittest.TestCase):
         self.assertEqual(p.git("status", "--porcelain"), "")
 
     def test_ruido_declarado_nao_cria_resgate_na_integracao(self):
-        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, "motor.uid": "x"}}}, {"scope_ignore": ["*.uid"]})
+        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, "motor.uid": "x", "ação.uid": "y", "a.import": "novo"}}},
+                 {"scope_ignore": ["*.uid", "*.import"]}, {"a.import": "velho"})
         rc, out = p.h("run")
         self.assertEqual((rc, p.commits(), p.resgates()), (0, 2, []), out)
         self.assertIn("motor.uid", out)
+        (nota,) = [n for n in p.notas("nota") if "descartado" in n]
+        for f in ("motor.uid", "ação.uid", "a.import"):
+            self.assertIn(f, nota)
+        self.assertEqual([f.read_text(encoding="utf-8") for f in p.sobras("a.import")], ["novo"])
+
+    GERADO = {"cfg": {"restore_generated": ["gerado.txt"]}, "arquivos": {"gerado.txt": "v1\n"}}
+    COM_GERADO = "`calc.py`, `gerado.txt`, `tests/test_novo.py` (novo)"
+
+    def test_gerado_que_o_executor_editou_vai_para_o_resgate(self):
+        p = Repo(self, {"T-0001": {"editar": self.COM_GERADO, "entrega": {"gerado.txt": "trabalho\n"}, "status": "bloqueada"}}, **self.GERADO)
+        p.h("run")
+        p.libera()
+        p.executor(arquivos=ENTREGA)
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+        self.assertEqual(p.git("show", f"{p.resgates()[0]}:gerado.txt"), "trabalho")
+
+    def test_gerado_volta_ao_worktree_quando_a_integracao_para(self):
+        p = Repo(self, {"T-0001": {"editar": self.COM_GERADO, "entrega": {**self.VERMELHA, "gerado.txt": "trabalho\n"}}}, **self.GERADO)
+        rc, out = p.h("run")
+        self.assertEqual(rc, 3, out)
+        self.assertEqual((p.wt() / "gerado.txt").read_text(encoding="utf-8"), "trabalho\n")
+        self.assertIn("gerado.txt", out)
+        (p.wt() / "calc.py").write_text(DOBRO, encoding="utf-8")
+        rc, out = p.h("integrar", "T-0001")
+        self.assertEqual((rc, p.commits(), p.le("gerado.txt")), (0, 2, "v1\n"), out)
+        self.assertTrue(any("descartado" in n and "gerado.txt" in n for n in p.notas("nota")), out)
+
+    def test_sobra_ignorada_continua_no_worktree_quando_o_gate_falha(self):
+        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, "dado.uid": "única cópia", "a.import": "novo", "b.import": None}}},
+                 {**SO_GATE, "scope_ignore": ["*.uid", "*.import"], "gate_cmd": f"{PY} -c \"raise SystemExit(1)\""}, {"a.import": "velho", "b.import": "b"})
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (3, 1), out)
+        self.assertIn("gate_cmd falhou", p.notas("bloqueio")[-1])
+        self.assertTrue((p.wt() / "dado.uid").exists(), out)
+        self.assertEqual((p.wt() / "dado.uid").read_text(encoding="utf-8"), "única cópia")
+        self.assertEqual((p.wt() / "a.import").read_text(encoding="utf-8"), "novo")
+        self.assertFalse((p.wt() / "b.import").exists())
+        self.assertRegex(out, r"de volta ao worktree.*dado\.uid")
+        p.config(gate_cmd="git --version")
+        rc, out = p.h("integrar", "T-0001")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+
+    def test_criterio_que_depende_de_sobra_nao_integra(self):
+        # without gate_cmd and with the base standing still nothing else would run the criteria on the commit alone
+        usa = teste("calc.dobro(2) == 4", fim="open('dado.uid').close()\n")
+        p = Repo(self, {"T-0001": {"entrega": {"calc.py": DOBRO, "tests/test_novo.py": usa, "dado.uid": "x"}}}, {"scope_ignore": ["*.uid"]})
+        for args, esperado in ((("run",), 3), (("integrar", "T-0001"), 1)):
+            rc, out = p.h(*args)
+            self.assertEqual((rc, p.commits()), (esperado, 1), out)
+            self.assertRegex(p.notas("bloqueio")[-1], r"passavam com .*dado\.uid")
+            self.assertTrue((p.wt() / "dado.uid").exists())
+
+    def test_gate_roda_no_worktree_limpo(self):
+        limpo = "import subprocess\nassert not subprocess.run(['git', 'status', '--porcelain'], capture_output=True).stdout\n"
+        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, "motor.uid": "x", "a.import": "novo"}}},
+                 {**SO_GATE, "scope_ignore": ["*.uid", "*.import"], "gate_cmd": f"{PY} limpo.py"}, {"limpo.py": limpo, "a.import": "velho"})
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+
+    def test_o_que_aparece_depois_das_conferencias_vai_para_o_resgate(self):
+        # a hook writes a file no config declares, right after the harness commits
+        p = Repo(self, cfg=SO_GATE)
+        gancho = p.r / ".git" / "hooks" / "post-commit"
+        gancho.parent.mkdir(exist_ok=True)
+        gancho.write_text("#!/bin/sh\necho achado > sobra.txt\n", encoding="utf-8", newline="\n")
+        gancho.chmod(0o755)
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+        self.assertEqual(p.git("show", f"{p.resgates()[0]}:sobra.txt"), "achado")
+        self.assertIn(p.resgates()[0], out)
+
+    REPO_DENTRO = ["git init -q dentro", "git -C dentro commit -q --allow-empty -m x"]  # what a rescue cannot keep
+
+    def test_worktree_movido_a_mao_redespacha(self):
+        p = Repo(self, {"T-0001": {"comandos": self.REPO_DENTRO, "status": "bloqueada"}})
+        p.h("run")
+        p.libera()
+        self.assertEqual(p.h("run")[0], 3)
+        p.wt().rename(p.tmp / "guardado")  # what the message tells the user to do
+        p.libera(nota="movido")
+        p.executor(arquivos=ENTREGA)
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+
+    def test_cota_sem_como_guardar_bloqueia(self):
+        p = Repo(self, {"T-0001": {"comandos": self.REPO_DENTRO, "status": "", "imprime": "You've hit your usage limit"}})
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.notas("devolvida"), p.wt().exists()), (3, [], True), out)
+        self.assertIn("não foi possível guardar", p.notas("bloqueio")[-1])
+        self.assertIn('H log T-0001 devolvida "', out)
+        self.assertIn("cota Codex até", p.h("proxima")[1])  # the quota is still known
+
+    def test_harness_morto_no_gate(self):
+        preso = ("import os, pathlib, time\nd = pathlib.Path(os.environ['TMP_CASO'])\n(d / 'no_gate').write_text('')\nfim = time.time() + 200\n"
+                 "while not (d / 'solta').exists() and time.time() < fim: time.sleep(0.05)\n(d / 'saiu').write_text('')\n")
+        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, "dado.uid": "única cópia"}}},
+                 {**SO_GATE, "scope_ignore": ["*.uid"], "gate_cmd": f"{PY} preso.py"}, {"preso.py": preso})
+        morto = p.abre("run")
+        try:
+            p.espera("no_gate")
+        finally:
+            morto.kill()
+            morto.wait()
+            morto.stdout.close()
+        try:
+            rc, out = p.h("integrar", "T-0001")  # its gate still runs: the slot's lock died with the harness alone
+        finally:
+            (p.tmp / "solta").write_text("")
+            p.espera("saiu")
+        self.assertEqual((rc, p.commits()), (1, 1), out)
+        self.assertNotIn("outro processo", out)
+        self.assertIn('H log T-0001 devolvida "', out)
+        self.assertEqual([f.read_text(encoding="utf-8") for f in p.sobras("dado.uid")], ["única cópia"])
+        p.libera()
+        p.config(gate_cmd="git --version")
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+        self.assertIn("def dobro", p.git("show", f"{p.resgates()[0]}:calc.py"))
 
 
 QUEDA = "import ctypes, os, signal\n" + ("os._exit(-1073741819)" if os.name == "nt" else "signal.signal(signal.SIGSEGV, signal.SIG_DFL)\nos.kill(os.getpid(), signal.SIGSEGV)") + "\n"
@@ -193,7 +313,8 @@ QUEDA = "import ctypes, os, signal\n" + ("os._exit(-1073741819)" if os.name == "
 class CodigoDeSaida(unittest.TestCase):
     def verifica(self, criterios, corpo, cfg=None):
         self.p = getattr(self, "p", None) or Repo(self)
-        self.p.config(**{"aceitar_queda_ao_sair": False, **(cfg or {})})
+        self.p.cfg.pop("aceitar_queda_ao_sair", None)  # absent, as in every config written before the key existed
+        self.p.config(**(cfg or {}))
         self.p.ficha(criterios=criterios)
         self.p.escreve("tests/test_x.py", corpo)
         return self.p.h("verificar", "T-0001", "--dry-run")

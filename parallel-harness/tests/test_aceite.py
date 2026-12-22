@@ -134,6 +134,26 @@ class AceiteDeSessao(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("vermelho e gate não conferidos", p.notas("aceita")[-1])
 
+    def test_log_aceita_sem_verificacao_fica_no_ledger(self):
+        p = self.repo()
+        self.assertEqual(p.h("log", "T-0001", "aceita", "olhei")[0], 0)
+        self.assertTrue(any("sem verificação" in n for n in p.notas("nota")), p.eventos())
+        p = self.repo()
+        self.entrega(p)
+        p.h("verificar", "T-0001")
+        self.assertEqual(p.h("log", "T-0001", "aceita", "olhei")[0], 0)
+        self.assertFalse(any("sem verificação" in n for n in p.notas("nota")), p.eventos())
+
+    def test_verificar_guarda_o_gerado_que_reverte(self):
+        p = self.repo(cfg={"restore_generated": ["gerado.txt"]}, arquivos={"gerado.txt": "v1\n"})
+        self.entrega(p)
+        for args in ((), ("--dry-run",)):
+            p.escreve("gerado.txt", f"trabalho {args}\n")
+            rc, out = p.h("verificar", "T-0001", *args)
+            self.assertEqual((rc, p.le("gerado.txt")), (0, "v1\n"), out)
+            self.assertIn("sobras", out)
+            self.assertIn(f"trabalho {args}\n", [f.read_text(encoding="utf-8") for f in p.sobras("gerado.txt")])
+
     def test_zero_testes_nao_conta_como_verificada(self):
         p = self.repo("- [ ] ficou bonito")
         p.h("verificar", "T-0001")

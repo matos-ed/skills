@@ -58,7 +58,8 @@ executor, the run ends with 0, 3 or 5 as if there were no quota problem.
 Other commands: 0 ok, 1 usage error, missing task or failed check.
 
 Every command of a task runs with HARNESS_TASK, HARNESS_SLOT, HARNESS_PORT and cfg["env"]. Work the harness would
-drop with a worktree or a branch goes first to a branch `resgate/<id>-<date-time>`.
+drop with a worktree or a branch goes first to a branch `resgate/<id>-<date-time>`. Declared noise dropped by an
+integration, and `restore_generated` files it reverts, are copied to .harness/runs/sobras/.
 
 Config: .harness/config.json (see modules/setup.md of the parallel-harness skill).
 Model data: data/models.json and data/routing.json next to this skill (see modules/models.md).
@@ -73,6 +74,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -575,9 +577,11 @@ def rodar_gate(tid: str, cwd: Path, cfg: dict, log: Path) -> str:
 
 def como_liberar(cfg: dict, tid: str) -> str:
     """A `bloqueio` holds the task whatever its file says: the exact command that lets `run` take it again."""
-    h = cfg.get("harness_cmd", HARNESS_CMD)
-    return (f"corrigida no worktree: {h} integrar {tid}; para redespachar: ficha em `status: pronta` e "
-            f"{h} log {tid} devolvida \"<nota>\"")
+    return f"corrigida no worktree: {cfg.get('harness_cmd', HARNESS_CMD)} integrar {tid}; {como_redespachar(cfg, tid)}"
+
+
+def como_redespachar(cfg: dict, tid: str) -> str:
+    return f"para redespachar: ficha em `status: pronta` e {cfg.get('harness_cmd', HARNESS_CMD)} log {tid} devolvida \"<nota>\""
 
 
 # ------------------------------------------------------------------ slots
@@ -705,7 +709,49 @@ def _do_repositorio(root: Path, wt: Path) -> bool:
 
 def _pendentes(wt: Path) -> list[str]:
     """Uncommitted changes and new files git does not ignore."""
-    return [l[3:].split(" -> ")[-1].strip('"') for l in sh(["git", "status", "--porcelain", "-uall"], wt, check=True).stdout.splitlines()]
+    return [l[3:] for l in sh(["git", "status", "--porcelain", "-uall", "--no-renames", "-z"], wt, check=True).stdout.split("\0") if l]
+
+
+def guardar_sobras(root: Path, tid: str, wt: Path, files: list[str], sobras: dict) -> None:
+    """Copy files the harness is about to revert or drop (declared noise, so no rescue branch) to
+    .harness/runs/sobras/<id>-<date-time>/, where they also survive a harness that is killed. `sobras` receives
+    {path: its copy, or None for a deleted file}; a path already there keeps its first copy."""
+    d = main_root(root) / ".harness" / "runs" / "sobras" / f"{tid}-{time.strftime('%Y%m%d-%H%M%S')}"
+    for f in files:
+        if f in sobras:
+            continue
+        if (wt / f).is_file():
+            (d / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(wt / f, d / f)
+        sobras[f] = d / f if (wt / f).is_file() else None
+
+
+def devolver_sobras(tid: str, wt: Path, sobras: dict, say) -> None:
+    """The integration stopped: the worktree gets back what `guardar_sobras` copied."""
+    try:
+        for f, copia in sobras.items():
+            if copia:
+                (wt / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(copia, wt / f)
+            else:
+                (wt / f).unlink(missing_ok=True)
+        say(f"{tid}: fora do commit, de volta ao worktree: {_resumo(sobras)}")
+    except OSError as e:
+        say(f"{tid}: não foi possível devolver ao worktree {_resumo(sobras)} ({e}); cópias em {_pasta_sobras(sobras)}")
+
+
+def _pasta_sobras(sobras: dict) -> str:
+    return ", ".join(sorted({c.as_posix()[:-len(f) - 1] for f, c in sobras.items() if c})) or "nenhuma (só apagados)"
+
+
+def _resumo(fs) -> str:
+    return f"{list(fs)[:5]}" + (f" e mais {len(fs) - 5}" if len(fs) > 5 else "")
+
+
+def gerados_alterados(wt: Path, cfg: dict) -> list[str]:
+    """What `restore_generated` is about to revert."""
+    ger = [f for f in cfg.get("restore_generated", []) if (wt / f).exists()]
+    return [f for f in sh(["git", "diff", "--name-only", "-z", "--", *ger], wt, check=True).stdout.split("\0") if f] if ger else []
 
 
 def resgatar(root: Path, cfg: dict, tid: str, wt: Path, br: str, say, commit: str = "") -> str:
@@ -720,8 +766,7 @@ def resgatar(root: Path, cfg: dict, tid: str, wt: Path, br: str, say, commit: st
     if not commit:
         if wt.exists():
             if _do_repositorio(root, wt):
-                restore_generated(wt, cfg)
-                pend = _pendentes(wt)
+                pend = _pendentes(wt)  # `restore_generated` files too: the executor may have worked on one
                 pontas.append(sh(["git", "rev-parse", "HEAD"], wt, check=True).stdout.strip())
             elif any(wt.iterdir()):
                 raise RuntimeError(f"{wt} tem arquivos e não é um worktree deste repositório")
@@ -898,11 +943,12 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                 resgatar(root, cfg, t.id, wt, br, say)
                 if wt.exists():
                     sh(["git", "worktree", "remove", "--force", str(wt)], root)
+                sh(["git", "worktree", "prune"], root)  # a folder moved or deleted by hand still holds the branch
                 sh(["git", "branch", "-D", br], root)
                 git(f'worktree add "{wt}" -b {br} {base}', root)
             except (RuntimeError, OSError) as e:
                 nota = f"não foi possível guardar ou recriar o worktree anterior: {_limpa(str(e))[:300]}"
-                say(f"{t.id}: {nota}; mova ou apague {wt} à mão e rode: {cfg.get('harness_cmd', HARNESS_CMD)} log {t.id} devolvida \"<nota>\"")
+                say(f"{t.id}: {nota}; mova ou apague {wt} à mão; {como_redespachar(cfg, t.id)}")
                 log_event(root, cfg, t.id, "bloqueio", "harness", nota)
                 _solta(slot["trava"])
                 stopped += 1
@@ -960,7 +1006,12 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                     sh(["git", "worktree", "remove", "--force", str(wt)], root)
                     sh(["git", "branch", "-D", br], root)
                 except (RuntimeError, OSError) as e:
-                    say(f"{tid}: worktree mantido, não foi possível guardar o trabalho parcial: {_limpa(str(e))[:300]}")
+                    nota = f"{COTA_NOTA}{ate}; não foi possível guardar o trabalho parcial: {_limpa(str(e))[:300]}; worktree mantido"
+                    say(f"{tid}: {nota}; mova ou apague {wt} à mão; {como_redespachar(cfg, tid)}")
+                    log_event(root, cfg, tid, "bloqueio", "harness", nota)
+                    custo("cota")
+                    stopped += 1
+                    continue
                 log_event(root, cfg, tid, "devolvida", "harness", f"{COTA_NOTA}{ate}; volta à fila sem contar como falha")
                 say(f"{tid}: {COTA_NOTA}{ate}; devolvida à fila")
                 custo("cota")
@@ -1221,6 +1272,19 @@ def proibidos(changed: list[str], cfg: dict, task_rel: str) -> list[str]:
 
 def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt: Path, br: str, say, run_dir: Path,
                       info: dict | None = None) -> bool:
+    """`_integrar`, giving back to the worktree what it had set aside when the task is not integrated."""
+    sobras: dict = {}
+    ok = False
+    try:
+        ok = _integrar(root, cfg, main_task_path, cap, wt, br, say, run_dir, info, sobras)
+    finally:
+        if not ok and sobras and wt.exists():
+            devolver_sobras(cap["task"].id, wt, sobras, say)
+    return ok
+
+
+def _integrar(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt: Path, br: str, say, run_dir: Path,
+              info: dict | None, sobras: dict) -> bool:
     """Verify a delivered task in its worktree and, if green and its new test was red on the base, commit it
     there, rebase and fast-forward. The task ends `integrada`: `aceita` is the planner's or the judge's (`aceitar`).
 
@@ -1228,7 +1292,8 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     text written back come from it, and the worktree's task file is not read here. The harness is the only one
     that commits: a commit already in the worktree blocks the task. There is no shortcut around the checks.
 
-    `info` receives `resultado` (integrada | fora_escopo | verif_falhou | devolvida | conflito) and `nos_brain`.
+    `info` receives `resultado` (integrada | fora_escopo | verif_falhou | devolvida | conflito) and `nos_brain`;
+    `sobras`, the files reverted or dropped on the way (`guardar_sobras`).
     """
     base = cfg.get("base_branch", "main")
     t: Task = cap["task"]
@@ -1249,6 +1314,10 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     mb, erro = conferir_base(root, cfg, tid, wt)
     if erro:
         return parar(erro)
+    try:
+        guardar_sobras(root, tid, wt, gerados_alterados(wt, cfg), sobras)
+    except (RuntimeError, OSError) as e:
+        return parar(f"não foi possível guardar os arquivos de restore_generated: {_limpa(str(e))[:300]}")
     preparar(wt, cfg)
     restore_generated(wt, cfg)
     changed = alterados_no_wt(wt, mb)
@@ -1349,7 +1418,7 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
         log_event(root, cfg, tid, "nota", "harness", a)
     ok = False
     try:
-        ok = juntar(root, cfg, cap, wt, br, base, task_rel, say, feito, run_dir, info, avisos)
+        ok = juntar(root, cfg, cap, wt, br, base, task_rel, say, feito, run_dir, info, avisos, sobras)
     finally:  # also when the gate is interrupted: the worktree goes back to a delivered task
         if not ok:
             desfazer()
@@ -1374,7 +1443,7 @@ VOLTAS_MERGE = 3  # how many times a base that moves during the checks is follow
 
 
 def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_rel: str, say, feito: dict, run_dir: Path,
-           info: dict, avisos: list[str]) -> bool:
+           info: dict, avisos: list[str], sobras: dict) -> bool:
     """Rebase the harness's commit on base, check the result (`conferir_rebaseado`) and fast-forward base to that
     very commit. A base that moves meanwhile starts it over, up to VOLTAS_MERGE times. `integrada` is said, and the
     worktree removed, only after the commit is confirmed to be in base."""
@@ -1389,18 +1458,19 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
     if not _no_commit(root, wt, br, feito["sha"]):
         return falhou("o worktree não está no commit do harness antes do merge")
     # leftovers the task did not own (engine noise the config declares: imports, uids, regenerated files) would
-    # block the rebase; anything else here appeared after the checks and is kept first
+    # block the rebase: copied, then dropped. Anything else here appeared after the checks and gets a rescue branch
     ruido = cfg.get("scope_ignore", []) + cfg.get("relatorios_gerados", []) + cfg.get("restore_generated", [])
     restos = _pendentes(wt)
     try:
-        if any(not any(fnmatch.fnmatch(f, g) for g in ruido) for f in restos):
+        if any((wt / f).is_dir() or (wt / f).is_symlink() or not any(fnmatch.fnmatch(f, g) for g in ruido) for f in restos):
             resgatar(root, cfg, tid, wt, br, say)
-        elif restos:
-            say(f"{tid}: fora do commit, descartado (scope_ignore): {restos[:5]}" + (f" e mais {len(restos) - 5}" if len(restos) > 5 else ""))
-    except RuntimeError as e:
+        guardar_sobras(root, tid, wt, [f for f in restos if not (wt / f).is_dir()], sobras)
+    except (RuntimeError, OSError) as e:
         return falhou(f"não foi possível guardar o que sobrou no worktree: {_limpa(str(e))[:300]}")
     _limpar(wt)
-    conferida = feito["pai"]  # the base the criteria already ran on
+    # why the criteria's first run does not speak for the commit yet, and the base it ran on
+    motivo = f"passavam com arquivos fora do commit {_resumo(restos)}" if restos else ""
+    conferida = feito["pai"]
     for _ in range(VOLTAS_MERGE):
         antes = git(f"rev-parse refs/heads/{base}", root, check=False)
         r = sh(["git", "rebase", antes], wt)
@@ -1412,8 +1482,10 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
         if git(f"rev-parse {tip}~1", root, check=False) != antes or not _no_commit(root, wt, br, tip):
             return falhou("o branch da tarefa não é o commit do harness sobre a base; nada foi integrado")
         feito.update(sha=tip, pai=antes)
-        if antes != conferida or cfg.get("gate_cmd"):
-            nota = conferir_rebaseado(root, cfg, cap["task"], wt, br, tip, antes != conferida, run_dir, say, info)
+        if antes != conferida:
+            motivo = "; ".join(x for x in (motivo, f"passavam antes de {base} andar") if x)
+        if motivo or cfg.get("gate_cmd"):
+            nota = conferir_rebaseado(root, cfg, cap["task"], wt, br, tip, motivo, run_dir, say, info)
             if _no_commit(root, wt, br, tip):
                 _limpar(wt)  # only what the checks themselves left: the tree was clean before them
             if nota:
@@ -1422,7 +1494,7 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
                 except RuntimeError:
                     nota += f"; commit testado: {tip}"
                 return falhou(nota)
-            conferida = antes
+            conferida, motivo = antes, ""
         if git(f"rev-parse refs/heads/{base}", root, check=False) != antes:
             say(f"{tid}: {base} andou durante a conferência; rebaseando de novo")
             continue
@@ -1451,6 +1523,9 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
     say(f"{tid}: INTEGRADA em {base} ({head}); falta o aceite: {cfg.get('harness_cmd', HARNESS_CMD)} aceitar {tid}")
     for a in avisos:
         say(f"{tid}: {a}")
+    if sobras:
+        say(f"{tid}: fora do commit, descartado: {_resumo(sobras)}; cópias em {_pasta_sobras(sobras)}")
+        log_event(root, cfg, tid, "nota", "harness", f"fora do commit, descartado ao integrar: {list(sobras)}; cópias em {_pasta_sobras(sobras)}")
     log_event(root, cfg, tid, INTEGRADA, "harness", "; ".join([f"commit {head}; aceite do planejador ou do juiz pendente"] + avisos))
     sh(["git", "worktree", "remove", "--force", str(wt)], root)
     sh(["git", "branch", "-d", br], root)
@@ -1459,9 +1534,9 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
     return True
 
 
-def conferir_rebaseado(root: Path, cfg: dict, t: Task, wt: Path, br: str, tip: str, criterios: bool, run_dir: Path, say, info: dict) -> str:
-    """Check the commit that is about to enter base: the task's criteria again when base moved since they ran
-    (`criterios`), then cfg["gate_cmd"]. '' when green and the worktree still is that commit, else the reason."""
+def conferir_rebaseado(root: Path, cfg: dict, t: Task, wt: Path, br: str, tip: str, motivo: str, run_dir: Path, say, info: dict) -> str:
+    """Check the commit that is about to enter base: the task's criteria again when `motivo` says why their first
+    run does not speak for it (base moved, files left out of the commit), then cfg["gate_cmd"]. '' when green and the worktree still is that commit, else the reason."""
     tid = t.id
     try:
         preparar(wt, cfg)  # base may have brought new dependencies, and the worktree was just cleaned
@@ -1470,11 +1545,11 @@ def conferir_rebaseado(root: Path, cfg: dict, t: Task, wt: Path, br: str, tip: s
     restore_generated(wt, cfg)
     feitos = []
     nota = ""
-    if criterios:
+    if motivo:
         falhas = rodar_criterios(t, wt, cfg, run_dir, say=lambda m: None)
         feitos.append(f"{len(t.tests) + len(t.checks)} testes depois do rebase")
         if falhas:
-            nota = f"critérios falharam depois do rebase {falhas}: passavam antes de {cfg.get('base_branch', 'main')} andar; saídas em {run_dir}"
+            nota = f"critérios falharam depois do rebase {falhas}: {motivo}; saídas em {run_dir}"
     if not nota and cfg.get("gate_cmd"):
         nota = rodar_gate(tid, wt, cfg, run_dir / f"{tid}.gate.log")
         feitos.append("gate ok")
@@ -1507,7 +1582,8 @@ def cmd_integrar(root: Path, cfg: dict, tasks: dict, tid: str) -> int:
     # and a commit already there blocks the task. A note in the ledger proves nothing
     cap = capturar_ficha(root, cfg, tasks[tid].path, wt, say)
     if cap["status"] != "entregue":
-        print(f"{tid}: status no worktree é '{cap['declarado']}', não 'entregue'")
+        print(f"{tid}: status no worktree é '{cap['declarado']}', não 'entregue'"
+              + (" (o harness parou no meio de uma integração)" if cap["declarado"] == INTEGRADA else "") + f"; {como_redespachar(cfg, tid)}")
         return 1
     run_dir = root / ".harness" / "runs" / time.strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1733,6 +1809,11 @@ def cmd_log(root: Path, cfg: dict, tasks: dict, tid: str, evento: str, nota: str
         ini = git("rev-parse HEAD", root, check=False)
         if ini:
             log_event(root, cfg, tid, "nota", "harness", f"inicio={ini}")
+    if evento == "aceita" and tid in tasks:
+        evs = read_events(root, cfg)
+        if estados(tasks, evs, cfg)[tid]["estado"] != INTEGRADA and not _verificada(evs, tid):
+            print(f"aviso: {tid} aceita sem verificação anterior do harness (fica no ledger)")
+            log_event(root, cfg, tid, "nota", "harness", "aceita por `log` sem verificação anterior do harness")
     ev = log_event(root, cfg, tid, evento, sessao or os.environ.get("HARNESS_SESSAO", ""), nota)
     print(md_line(ev))
     return 0
@@ -1815,6 +1896,10 @@ def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, p
         # the accept is judged by the planner's criteria and waiver, not by the copy in the session's worktree
         plano = _texto_planejador(main_root(root), cfg, main_root(root) / t.path.relative_to(root))
         t = parse_texto(plano, t.path, cfg) if plano else t
+    sobras: dict = {}
+    guardar_sobras(root, tid, root, gerados_alterados(root, cfg), sobras)
+    if sobras:
+        print(f"{tid}: restore_generated reverte {_resumo(sobras)}; cópias em {_pasta_sobras(sobras)}")
     if dry:  # run the criteria only: no scope, no ledger, no acceptance
         falhas = rodar_criterios(t, root, cfg, None)
         restore_generated(root, cfg)
