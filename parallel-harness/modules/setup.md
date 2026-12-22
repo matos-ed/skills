@@ -16,6 +16,9 @@
   "test_command": "<runner> res://tests/{test}.gd",
   "test_fail_regex": "(FALHA|SCRIPT ERROR|Parse Error)",
   "test_pass_regex": "(?i)falhas?:? *0",
+  "gate_cmd": ["<the project's whole test suite>", "<typecheck or build>"],
+  "gate_timeout": 1800,
+  "env": {"DATABASE_URL": "postgres://localhost/app_{slot}"},
   "scope_ignore": ["*.uid", "*.import"],
   "commit_template": "feat: {titulo} ({id})\n\nExecutado por {executor_name}; critérios re-rodados pelo harness.\n",
   "commit_trailer": "",
@@ -25,7 +28,15 @@
 ```
 
    - `executor` placeholders: `{id}`, `{task_path}` (relative to the worktree), `{effort}`, `{run_dir}`, `{model}`. `effort_map` renames effort levels for this executor only.
-   - `test_command` runs in the worktree; a test passes when the output matches `test_pass_regex` and not `test_fail_regex`, with exit code 0 or a crash only after the pass line (engines that crash on exit).
+   - `test_command` runs in the worktree; a test passes when the output matches `test_pass_regex` and not `test_fail_regex`, **and the exit code is 0**. The same code is demanded of `espera:` checks (`modules/tasks.md`). A timeout (`test_timeout`, default 900 s) never passes.
+   - `aceitar_queda_ao_sair` (default `false`): `true` for an engine that crashes while closing (Godot). It accepts a crash code (Windows `0xC0000005` and the like, a POSIX crash signal) only when the success line or the `espera:` text appeared and `test_fail_regex` did not; a plain exit 1 still fails.
+   - `gate_cmd` (string or list) and `gate_timeout` (default 1800 s, each command): run on the rebased commit, right before every merge, and by `verificar --aceitar`; every command must exit 0. **Without it only the tests a task cites run**, so a task that breaks something its file does not mention is merged; `checar` says so. Put the whole suite here. The gate must not change tracked files (use the check mode of formatters).
+   - `env`: variables for every command of a task (`prepare`, executor, criteria, red check, gate), with `{slot}`, `{port}` and `{id}` filled in. `HARNESS_TASK`, `HARNESS_SLOT` and `HARNESS_PORT` are always set. The slot is a small number no other live task has, kept while the task's worktree exists, so a later `integrar` gets the same one. `HARNESS_PORT` is `port_base` (default 21000) + 10 × slot, leaving ten ports per task; projects that run at the same time on one machine need different `port_base` values. The harness creates and drops no database: `prepare` does, and it must work from any state, because it runs again on the same slot (at dispatch, before the checks, in the base checkout of the red check, after the rebase):
+
+     ```json
+     "env": {"DATABASE_URL": "postgres://localhost/app_{slot}"},
+     "prepare": ["npm ci", "node scripts/recreate-db.mjs"]
+     ```
    - `commit_trailer`: the planner's attribution line, if the project uses one.
    - Integration and acceptance (`modules/tasks.md`):
      - `liberar_dependentes_em` (default `"aceita"`): `"integrada"` lets dependents start as soon as the harness merges a task, without waiting for `aceitar`;

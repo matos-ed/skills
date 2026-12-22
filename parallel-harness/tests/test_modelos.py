@@ -78,6 +78,13 @@ class Familia(Base):
             self.assertTrue(h.familia_sem_versao(self.root, {}, "sol"))
             self.assertFalse(h.familia_sem_versao(self.root, {}, "gpt-6.2-sol"))
             self.assertFalse(h.familia_sem_versao(self.root, {}, ""))
+            # the project's table is readable and does not have the name either: still nobody knows what 'haiku' is
+            self.grava()
+            self.assertTrue(h.familia_sem_versao(self.root, self.cfg, "haiku"))
+            self.assertFalse(h.familia_sem_versao(self.root, self.cfg, "opus"))
+
+    def test_modelo_proprio_sem_digitos_passa_com_a_tabela_da_skill(self):
+        self.assertFalse(h.familia_sem_versao(self.root, {}, "llama-local"))
 
     def test_a_cli_resolve_a_config(self):
         self.grava()

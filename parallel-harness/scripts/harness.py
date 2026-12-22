@@ -6,12 +6,14 @@ Usage (from the project root, or pass --root):
   python harness.py plan              ready tasks, conflicts and parallel waves
   python harness.py hotspots          files listed by the most open tasks
   python harness.py run [--max N] [--only T-0007,T-0008] [--dry-run] [--esperar-cota]
-                                      run ready, non-overlapping tasks in worktrees,
-                                      verify, commit and fast-forward into the base branch
+                                      run ready, non-overlapping tasks in worktrees, verify, commit,
+                                      rebase, check again (criteria if the base moved, cfg["gate_cmd"])
+                                      and fast-forward into the base branch
   python harness.py integrar T-0007   integrate a delivered task whose worktree the run kept
   python harness.py aceitar T-0007 ["<nota>"] [--sessao nome]
                                       planner or judge accepts an integrated (or delivered) task:
-                                      ledger + task file; dependents wait for this
+                                      ledger + task file; dependents wait for this. A delivered task no
+                                      command verified needs --sem-verificacao "<motivo>"
   python harness.py devolver T-0007 "<nota>" [--sessao nome]
                                       planner or judge returns an integrated (or delivered) task
   python harness.py checar T-0007 [T-0008 ...]
@@ -26,7 +28,9 @@ shared by every worktree; the versioned one is cfg["ledger"]):
                                       aceita devolvida nota (`integrada` is the harness's)
   python harness.py brief T-0007 [--sessao nome]   start message for a session
   python harness.py verificar T-0007 [--aceitar] [--sem-prepare]
-                                      rerun the criteria tests and the scope check
+                                      rerun the criteria tests and the scope check; --aceitar also demands
+                                      a runnable criterion, the red test (or `vermelho: n/a — <motivo>`)
+                                      and cfg["gate_cmd"]
   python harness.py fechar T-0007 [--custo "turnos=N contexto=K creditos=C"]
                                       copy the task's live events into the versioned ledger
   python harness.py quadro [--html]   open tasks by state, owner, last event, orphan files
@@ -53,6 +57,9 @@ Precedence: 2, then 4, then 3, then 5, then 0. With the quota out and nothing wa
 executor, the run ends with 0, 3 or 5 as if there were no quota problem.
 Other commands: 0 ok, 1 usage error, missing task or failed check.
 
+Every command of a task runs with HARNESS_TASK, HARNESS_SLOT, HARNESS_PORT and cfg["env"]. Work the harness would
+drop with a worktree or a branch goes first to a branch `resgate/<id>-<date-time>`.
+
 Config: .harness/config.json (see modules/setup.md of the parallel-harness skill).
 Model data: data/models.json and data/routing.json next to this skill (see modules/models.md).
 Cost ledger: .harness/ledger-custo.jsonl in the main checkout, outside git (see modules/custo.md).
@@ -61,6 +68,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -101,8 +109,8 @@ class Task:
     deps: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
-    # `cmd` → espera: `texto`: (comando, teste ou "", texto esperado)
-    checks: list[tuple[str, str, str]] = field(default_factory=list)
+    # `cmd` → espera: `texto` (saída N): (comando, teste ou "", texto esperado, código de saída esperado)
+    checks: list[tuple[str, str, str, int]] = field(default_factory=list)
     manual: list[str] = field(default_factory=list)
 
 
@@ -214,7 +222,7 @@ def status_do_executor(wt_txt: str) -> tuple[str, str]:
 
 def capturar_ficha(root: Path, cfg: dict, main_task_path: Path, wt: Path, say) -> dict:
     """Read the worktree's task file ONCE, before any command of the task runs, and keep in memory all the
-    harness will use from it: {"status", "declarado", "texto", "task"}.
+    harness will use from it: {"status", "declarado", "texto", "plano", "task"} (`plano`: the planner's file as read).
 
     The worktree copy is the executor's to edit, and the criteria and tests are the executor's code: both can
     rewrite the file. So `texto` (the planner's file plus the executor's sections, `status: entregue`) and `task`
@@ -240,7 +248,7 @@ def capturar_ficha(root: Path, cfg: dict, main_task_path: Path, wt: Path, say) -
         say(f"{tid}: executor alterou {', '.join(mud)} da ficha; ignorado, vale a versão do planejador")
     st, declarado = status_do_executor(wt_txt)
     texto = _com_status(ficha_fundida(plano, wt_txt, cfg), "entregue")
-    return {"status": st, "declarado": declarado, "texto": texto, "task": parse_texto(texto, wt_path, cfg)}
+    return {"status": st, "declarado": declarado, "texto": texto, "plano": plano, "task": parse_texto(texto, wt_path, cfg)}
 
 
 def registrar_base(root: Path, cfg: dict, tid: str, sha: str) -> None:
@@ -281,11 +289,7 @@ def conferir_base(root: Path, cfg: dict, tid: str, wt: Path) -> tuple[str, str]:
     ref = sh(["git", "symbolic-ref", "-q", "HEAD"], wt).stdout.strip()
     head = sh(["git", "rev-parse", "HEAD"], wt).stdout.strip()
     tip = sh(["git", "rev-parse", "-q", "--verify", br], root).stdout.strip()  # asked from the main checkout
-    comum = sh(["git", "rev-parse", "--git-common-dir"], wt).stdout.strip()
-    try:
-        mesmo_repo = (wt / comum).resolve() == (root / sh(["git", "rev-parse", "--git-common-dir"], root).stdout.strip()).resolve()
-    except OSError:
-        mesmo_repo = False
+    mesmo_repo = _do_repositorio(root, wt)
     if ref == br and head == base_sha and tip == base_sha and mesmo_repo:
         return base_sha, ""
     if ref == br and mesmo_repo and head == tip and sh(["git", "merge-base", "--is-ancestor", base_sha, head], wt).returncode == 0:
@@ -355,7 +359,7 @@ def parse_texto(texto: str, p: Path, cfg: dict) -> Task:
                 cmd, esp = m.group(1).strip(), m.group(2)
                 tm = re.search(pat, _sem_comentario(barra(cmd)))  # a test named only in a comment is not run
                 teste = tm.group(1) if tm else ""
-                t.checks.append((cmd, teste, esp))
+                t.checks.append((cmd, teste, esp, int(m.group(3) or 0)))
                 if teste:
                     com_espera.add(teste)
             elif not re.search(pat, barra(linha)):
@@ -365,8 +369,9 @@ def parse_texto(texto: str, p: Path, cfg: dict) -> Task:
     return t
 
 
-# `` `comando` → espera: `texto` `` right after the checkbox; prose before the arrow makes it manual
-ESPERA_RE = re.compile(r"^`+([^`]+?)`+\s*(?:→|->)\s*espera:\s*`+([^`]+?)`+")
+# `` `comando` → espera: `texto` `` right after the checkbox; prose before the arrow makes it manual. A command
+# meant to fail says so right after the text: `` `comando` → espera: `texto` (saída 2) ``
+ESPERA_RE = re.compile(r"^`+([^`]+?)`+\s*(?:→|->)\s*espera:\s*`+([^`]+?)`+(?:\s*\(sa[ií]da:?\s*(\d+)\))?")
 
 
 def _linhas_criterio(bloco: str) -> list[str]:
@@ -447,9 +452,9 @@ def waves(tasks: dict[str, Task], cfg: dict | None = None, est: dict | None = No
 
 # ------------------------------------------------------------------ shell
 
-def sh(cmd: str | list, cwd: Path, check=False, timeout=None) -> subprocess.CompletedProcess:
+def sh(cmd: str | list, cwd: Path, check=False, timeout=None, env=None) -> subprocess.CompletedProcess:
     p = subprocess.Popen(cmd, cwd=cwd, shell=isinstance(cmd, str), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, encoding="utf-8", errors="replace")
+                         text=True, encoding="utf-8", errors="replace", env=env)
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -476,6 +481,29 @@ def test_ok(output: str, cfg: dict) -> bool:
     return bool(re.search(cfg.get("test_pass_regex", r"(?i)\b0 fail"), output))
 
 
+def _caiu(rc: int) -> bool:
+    """Did the process die of a crash (access violation, abort...) instead of choosing its exit code?"""
+    if os.name == "nt":
+        return 0xC0000000 <= rc % 2**32 < 0xD0000000 and rc % 2**32 != 0xC000013A  # NTSTATUS errors; the last is Ctrl+C
+    return (rc - 128 if rc > 128 else -rc) in (4, 5, 6, 7, 8, 10, 11)
+
+
+def passou(saida: str, rc: int | None, cfg: dict, esp: str | None = None, rc_esp: int = 0) -> bool:
+    """A test (`esp` None) passes on its success line, a check on its expected text, and both only with the
+    expected exit code. `rc` is None on a timeout, which never passes. cfg["aceitar_queda_ao_sair"] (off by default)
+    lets through an engine that prints success, prints no failure and then crashes while closing."""
+    if rc is None:
+        return False
+    if esp is None:
+        ok = test_ok(saida, cfg)
+    else:  # `1 passed` is not found inside `21 passed`
+        ok = bool(re.search((r"(?<!\d)" if esp[:1].isdigit() else "") + re.escape(esp) + (r"(?!\d)" if esp[-1:].isdigit() else ""), saida))
+    if not ok or rc == rc_esp:
+        return ok
+    return (rc_esp == 0 and cfg.get("aceitar_queda_ao_sair") is True and _caiu(rc)
+            and not re.search(cfg.get("test_fail_regex", r"FAIL\b"), saida))
+
+
 def _expande(cmd: str, cfg: dict | None = None) -> str:
     cmd = re.sub(r"(^|\s)~(?=/)", lambda m: m.group(1) + Path.home().as_posix(), cmd)
     # `$G` in a task file is the Godot executable: cfg["godot"], else the first word of test_command
@@ -483,35 +511,168 @@ def _expande(cmd: str, cfg: dict | None = None) -> str:
     return re.sub(r"\$G\b", lambda m: g, cmd) if g else cmd
 
 
-def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=print, timeouts: list | None = None) -> list[str]:
+def preparar(cwd: Path, cfg: dict) -> None:
+    for c in cfg.get("prepare", []):
+        sh(c, cwd, timeout=1800, env=cfg.get("_env"))
+
+
+def rodar_criterios(t: Task, cwd: Path, cfg: dict, out_dir: Path | None, say=print, timeouts: list | None = None,
+                    saidas: dict | None = None) -> list[str]:
     """Run the task's tests ("0 falhas") and its `→ espera:` checks; return the names that failed.
-    `timeouts`, when given, receives the names that failed by running past test_timeout."""
+    `timeouts`, when given, receives the names that failed by running past test_timeout; `saidas`, the output of
+    each one that failed. cfg["_env"] is the task's environment (`pegar_slot`)."""
     falhas = []
 
-    def um(nome: str, cmd: str, esp: str | None) -> None:
+    def um(nome: str, cmd: str, esp: str | None, rc_esp: int = 0) -> None:
         say(f"  {nome} ...")
         try:
-            r = sh(cmd, cwd, timeout=cfg.get("test_timeout", 900))
-            saida = r.stdout + r.stderr
+            r = sh(cmd, cwd, timeout=cfg.get("test_timeout", 900), env=cfg.get("_env"))
+            saida, rc = r.stdout + r.stderr, r.returncode
         except subprocess.TimeoutExpired:
-            saida = "TIMEOUT"
+            saida, rc = "TIMEOUT", None
             if timeouts is not None:
                 timeouts.append(nome)
-        ok = (esp in saida and "TIMEOUT" != saida) if esp is not None else test_ok(saida, cfg)
-        say(f"  {nome}: {'ok' if ok else 'FALHOU'}" + (f" (espera: {esp})" if esp is not None else ""))
+        ok = passou(saida, rc, cfg, esp, rc_esp)
+        cod = "" if rc is None or rc == rc_esp else f"saída {rc}, esperada {rc_esp}"
+        say(f"  {nome}: {'ok' if ok else 'FALHOU'}" + (f" (espera: {esp})" if esp is not None else "") + (f" ({cod})" if cod else ""))
         if not ok:
             falhas.append(nome)
+            if saidas is not None:
+                saidas[nome] = saida
             if out_dir:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / f"{t.id}.{re.sub(r'[^A-Za-z0-9_.-]', '_', nome)[:60]}.out").write_text(saida, encoding="utf-8")
+                (out_dir / f"{t.id}.{re.sub(r'[^A-Za-z0-9_.-]', '_', nome)[:60]}.out").write_text(
+                    saida + (f"\n[harness] {cod}\n" if cod else ""), encoding="utf-8")
 
     for name in t.tests:
         um(name, cfg["test_command"].format(test=name), None)
-    for i, (cmd, teste, esp) in enumerate(t.checks, 1):
+    for i, (cmd, teste, esp, rc_esp) in enumerate(t.checks, 1):
         # a Godot test runs through the configured test_command; anything else runs as written
         c = cfg["test_command"].format(test=teste) if teste else _expande(cmd, cfg)
-        um(teste or f"criterio{i}", c, esp)
+        um(teste or f"criterio{i}", c, esp, rc_esp)
     return falhas
+
+
+def rodar_gate(tid: str, cwd: Path, cfg: dict, log: Path) -> str:
+    """Run cfg["gate_cmd"] (a command or a list), the project's own checks, stopping at the first that fails. '' when
+    every one exits 0, else the reason. The output of all of them goes to `log`."""
+    cmds = cfg.get("gate_cmd") or []
+    limite = cfg.get("gate_timeout", 1800)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as f:
+        for c in [cmds] if isinstance(cmds, str) else cmds:
+            f.write(f"$ {c}\n")
+            try:
+                r = sh(_expande(c, cfg), cwd, timeout=limite, env=cfg.get("_env"))
+            except subprocess.TimeoutExpired:
+                f.write(f"[harness] TIMEOUT ({limite} s)\n")
+                return f"gate_cmd passou de {limite} s: `{c}`; saída em {log}"
+            f.write(f"{r.stdout}{r.stderr}\n[harness] saída {r.returncode}\n")
+            if r.returncode != 0:
+                return f"gate_cmd falhou (saída {r.returncode}): `{c}`; saída em {log}"
+    return ""
+
+
+def como_liberar(cfg: dict, tid: str) -> str:
+    """A `bloqueio` holds the task whatever its file says: the exact command that lets `run` take it again."""
+    h = cfg.get("harness_cmd", HARNESS_CMD)
+    return (f"corrigida no worktree: {h} integrar {tid}; para redespachar: ficha em `status: pronta` e "
+            f"{h} log {tid} devolvida \"<nota>\"")
+
+
+# ------------------------------------------------------------------ slots
+
+def _trava(p: Path, espera: float = 0):
+    """The open file, holding an exclusive lock the OS drops when this process ends; None when it is someone else's."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    f = p.open("a+b")
+    fim = time.time() + espera
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.time() >= fim:
+                f.close()
+                return None
+            time.sleep(0.05)
+
+
+def _solta(f) -> None:
+    if f and not f.closed:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        f.close()
+
+
+def pegar_slot(root: Path, cfg: dict, tid: str, avulso: bool = False) -> dict | None:
+    """Give the task a slot: {"trava", "env"}, `env` being the environment of every command run for it.
+
+    A number is the task's while its worktree exists or a process works on it (a lock the OS releases if that
+    process dies), so `integrar` finds the one `run` gave and no two live tasks share one. None when another process
+    is working on this task; with `avulso` (`verificar`, which may run beside it) an extra number is given instead.
+    """
+    meu = os.environ.get("HARNESS_SLOT", "")
+    if avulso and os.environ.get("HARNESS_TASK") == tid and meu.isdigit():
+        return {"trava": None, "env": ambiente(cfg, tid, int(meu))}  # called by this task's own executor
+    mr = main_root(root)
+    d, wts = mr / ".harness" / "runs" / "slots", mr / cfg.get("worktrees_dir", ".harness/worktrees")
+
+    def em_uso(n: int) -> bool:
+        f = _trava(d / f"{n}.lock")
+        _solta(f)
+        return f is None
+
+    geral = _trava(d / "geral.lock", 30)
+    if not geral:
+        raise RuntimeError(f"registro de slots ocupado: {d}")
+    try:
+        p = d / "slots.json"
+        try:
+            reg = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            reg = {}
+        reg = {k: n for k, n in reg.items() if (wts / k).exists() or em_uso(n)}
+        chave = tid
+        if tid in reg and em_uso(reg[tid]):
+            if not avulso:
+                return None
+            chave = f"{tid}#{os.getpid()}"
+        reg.setdefault(chave, next(n for n in range(1, len(reg) + 2) if n not in reg.values()))
+        trava = _trava(d / f"{reg[chave]}.lock")
+        p.write_text(json.dumps(reg), encoding="utf-8")
+        return {"trava": trava, "env": ambiente(cfg, tid, reg[chave])}
+    finally:
+        _solta(geral)
+
+
+def ambiente(cfg: dict, tid: str, slot: int) -> dict:
+    """The process environment plus cfg["env"] ({slot}, {port} and {id} filled in) and HARNESS_TASK, _SLOT and _PORT."""
+    porta = cfg.get("port_base", 21000) + 10 * slot
+    env = dict(os.environ)
+    for k, v in cfg.get("env", {}).items():
+        env[k] = str(v).replace("{slot}", str(slot)).replace("{port}", str(porta)).replace("{id}", tid)
+    return {**env, "HARNESS_TASK": tid, "HARNESS_SLOT": str(slot), "HARNESS_PORT": str(porta)}
+
+
+def com_slot(root: Path, cfg: dict, tid: str, avulso: bool, f) -> int:
+    """Run f(cfg) with the task's slot and environment, for the commands that work on one task."""
+    s = pegar_slot(root, cfg, tid, avulso)
+    if s is None:
+        print(f"{tid}: em execução em outro processo do harness; espere ele terminar")
+        return 1
+    try:
+        return f({**cfg, "_env": s["env"]})
+    finally:
+        _solta(s["trava"])
 
 
 def relatorio(f: str, cfg: dict) -> bool:
@@ -532,6 +693,68 @@ def scope_ok(changed: list[str], t: Task, cfg: dict, task_rel: str) -> list[str]
 
 
 # ------------------------------------------------------------------ run
+
+def _do_repositorio(root: Path, wt: Path) -> bool:
+    """Is `wt` the top of a worktree of this very repository?"""
+    ls = sh(["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], wt).stdout.splitlines()
+    try:
+        return len(ls) == 2 and Path(ls[0]).resolve() == wt.resolve() and Path(ls[1]).resolve().parent == main_root(root).resolve()
+    except OSError:
+        return False
+
+
+def _pendentes(wt: Path) -> list[str]:
+    """Uncommitted changes and new files git does not ignore."""
+    return [l[3:].split(" -> ")[-1].strip('"') for l in sh(["git", "status", "--porcelain", "-uall"], wt, check=True).stdout.splitlines()]
+
+
+def resgatar(root: Path, cfg: dict, tid: str, wt: Path, br: str, say, commit: str = "") -> str:
+    """Called before the harness drops a task's worktree or branch: whatever would be lost (uncommitted changes, new
+    files, commits outside base, or just `commit`) goes to a branch `resgate/<id>-<date-time>`, named in the output
+    and in the ledger. Returns its name, '' when there was nothing to keep. RuntimeError when the work could not be
+    kept: the caller must then leave the worktree alone.
+    """
+    base = cfg.get("base_branch", "main")
+    pend: list[str] = []
+    pontas = [commit]
+    if not commit:
+        if wt.exists():
+            if _do_repositorio(root, wt):
+                restore_generated(wt, cfg)
+                pend = _pendentes(wt)
+                pontas.append(sh(["git", "rev-parse", "HEAD"], wt, check=True).stdout.strip())
+            elif any(wt.iterdir()):
+                raise RuntimeError(f"{wt} tem arquivos e não é um worktree deste repositório")
+        pontas.append(sh(["git", "rev-parse", "-q", "--verify", f"refs/heads/{br}"], root).stdout.strip())
+    fora = [s for s in dict.fromkeys(pontas) if s and sh(["git", "rev-list", "-n1", s, "--not", base], root, check=True).stdout.strip()]
+    if not pend and not fora:
+        return ""
+    alvo = fora[0] if fora else ""
+    if pend or len(fora) > 1:
+        arv = sh(["git", "rev-parse", f"{alvo}^{{tree}}"], root).stdout.strip()
+        pais = list(fora)
+        if pend:
+            sh(["git", "add", "-A"], wt, check=True)
+            # a repository inside the worktree would enter as an empty link, its files lost
+            novos = sh(["git", "diff", "--cached", "--raw", "HEAD"], wt, check=True).stdout.splitlines()
+            if any(l.split()[1] == "160000" for l in novos) or sh(["git", "diff", "--quiet"], wt).returncode != 0:
+                raise RuntimeError("há um repositório git dentro do worktree, ou um arquivo que o git não consegue guardar")
+            arv = sh(["git", "write-tree"], wt, check=True).stdout.strip()
+            pais = list(dict.fromkeys([sh(["git", "rev-parse", "HEAD"], wt, check=True).stdout.strip()] + fora))
+        alvo = sh(["git", "commit-tree", arv, *[x for s in pais for x in ("-p", s)], "-m", f"resgate do worktree de {tid}"],
+                  wt if pend else root, check=True).stdout.strip()
+    nome = quando = f"resgate/{tid}-{time.strftime('%Y%m%d-%H%M%S')}"
+    n = 1
+    while sh(["git", "show-ref", "--verify", "-q", f"refs/heads/{nome}"], root).returncode == 0:
+        n += 1
+        nome = f"{quando}-{n}"
+    sh(["git", "branch", nome, alvo], root, check=True)
+    if not commit:
+        nota = f"trabalho anterior guardado em {nome} ({len(pend)} arquivo(s) não commitado(s), {len(fora)} ponta(s) com commit fora de {base})"
+        say(f"{tid}: {nota}")
+        log_event(root, cfg, tid, "nota", "harness", nota)
+    return nome
+
 
 def _modelo_run(cfg: dict, t: Task, esc: dict | None) -> dict:
     """What `run` really starts for a task: executor, model, effort, and whether it left the dispatch executor.
@@ -637,7 +860,7 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                 probs = problemas_ficha(root, cfg, t)
                 modelo = _modelo_run(cfg, t, esc)["modelo"]
                 if familia_sem_versao(root, cfg, modelo):
-                    probs = probs + [f"{t.id}: modelo '{modelo}' é uma família e nenhum models.json legível diz a versão"]
+                    probs = probs + [f"{t.id}: modelo '{modelo}' é uma família, ou não está em nenhuma tabela, e nenhum models.json legível diz a versão"]
                 if probs:
                     # a broken task file wastes an executor; the planner fixes it and runs again
                     for p in probs:
@@ -664,13 +887,28 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
         for t in batch:
             wt = wt_dir / t.id
             br = f"harness/{t.id}"
-            if wt.exists():
-                sh(["git", "worktree", "remove", "--force", str(wt)], root)
-            sh(["git", "branch", "-D", br], root)
-            git(f'worktree add "{wt}" -b {br} {base}', root)
+            slot = pegar_slot(root, cfg, t.id)
+            # another `run` may hold the task, or have finished it since the wave was chosen
+            if slot is None or estados(load_tasks(root, cfg), read_events(root, cfg), cfg).get(t.id, {}).get("estado") not in ("fila", "devolvida"):
+                _solta(slot and slot["trava"])
+                say(f"{t.id}: não despachada, outro processo do harness está com ela ou já a terminou")
+                continue
+            cfg_t = {**cfg, "_env": slot["env"]}
+            try:
+                resgatar(root, cfg, t.id, wt, br, say)
+                if wt.exists():
+                    sh(["git", "worktree", "remove", "--force", str(wt)], root)
+                sh(["git", "branch", "-D", br], root)
+                git(f'worktree add "{wt}" -b {br} {base}', root)
+            except (RuntimeError, OSError) as e:
+                nota = f"não foi possível guardar ou recriar o worktree anterior: {_limpa(str(e))[:300]}"
+                say(f"{t.id}: {nota}; mova ou apague {wt} à mão e rode: {cfg.get('harness_cmd', HARNESS_CMD)} log {t.id} devolvida \"<nota>\"")
+                log_event(root, cfg, t.id, "bloqueio", "harness", nota)
+                _solta(slot["trava"])
+                stopped += 1
+                continue
             registrar_base(root, cfg, t.id, git("rev-parse HEAD", wt))
-            for c in cfg.get("prepare", []):
-                sh(c, wt, timeout=1800)
+            preparar(wt, cfg_t)
             rel = t.path.relative_to(root).as_posix()
             esc = escolhas.get(t.id) or {}
             ef = _modelo_run(cfg, t, esc)
@@ -697,8 +935,11 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
             out = (run_dir / f"{t.id}.log").open("w", encoding="utf-8")
             say(f"{t.id}: executor iniciado em {wt}" + (f" ({ef['executor']} · {model or '—'} · {esforco})" if com_classe else ""))
             log_event(root, cfg, t.id, "pegar", quem, nota)
-            procs[t.id] = (subprocess.Popen(cmd, cwd=wt, shell=True, stdout=out, stderr=subprocess.STDOUT), wt, br, out, quem, ef)
-        for tid, (p, wt, br, out, quem, ef) in procs.items():
+            procs[t.id] = (subprocess.Popen(cmd, cwd=wt, shell=True, stdout=out, stderr=subprocess.STDOUT, env=slot["env"]), wt, br, out, quem, ef, cfg_t, slot)
+        anterior = None
+        for tid, (p, wt, br, out, quem, ef, cfg_t, slot) in procs.items():
+            _solta(anterior)  # the previous task is done with its slot
+            anterior = slot["trava"]
             p.wait()
             out.close()
             texto_log = (run_dir / f"{tid}.log").read_text(encoding="utf-8", errors="replace")
@@ -714,8 +955,12 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                 ate = cota_no_log(texto_log, cfg)
             if ate:
                 # not the task's fault: back to the queue, worktree dropped, no Bloqueios copied
-                sh(["git", "worktree", "remove", "--force", str(wt)], root)
-                sh(["git", "branch", "-D", br], root)
+                try:
+                    resgatar(root, cfg, tid, wt, br, say)
+                    sh(["git", "worktree", "remove", "--force", str(wt)], root)
+                    sh(["git", "branch", "-D", br], root)
+                except (RuntimeError, OSError) as e:
+                    say(f"{tid}: worktree mantido, não foi possível guardar o trabalho parcial: {_limpa(str(e))[:300]}")
                 log_event(root, cfg, tid, "devolvida", "harness", f"{COTA_NOTA}{ate}; volta à fila sem contar como falha")
                 say(f"{tid}: {COTA_NOTA}{ate}; devolvida à fila")
                 custo("cota")
@@ -729,19 +974,20 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
                 # picks the task until it is set to `pronta` again. Only the executor's sections travel, and the
                 # planner's file gets `bloqueada` whatever the executor wrote
                 tasks[tid].path.write_text(_com_status(cap["texto"], "bloqueada"), encoding="utf-8")
-                say(f"{tid}: PAROU (status '{cap['declarado']}'); Bloqueios copiados para {tasks[tid].path}")
+                say(f"{tid}: PAROU (status '{cap['declarado']}'); Bloqueios copiados para {tasks[tid].path}; depois de responder, {como_liberar(cfg, tid)}")
                 log_event(root, cfg, tid, "bloqueio", "harness", f"executor parou com status '{cap['declarado']}'; ver Bloqueios na tarefa")
                 custo("bloqueio")
                 stopped += 1
                 continue
             info: dict = {}
-            if integrar_worktree(root, cfg, tasks[tid].path, cap, wt, br, say, run_dir, info):
+            if integrar_worktree(root, cfg_t, tasks[tid].path, cap, wt, br, say, run_dir, info):
                 integradas.append(tid)
                 if ef["outro"]:
                     por_fallback.append(tid)
             else:
                 stopped += 1
             custo(info.get("resultado", "bloqueio"), info.get("nos_brain"))
+        _solta(anterior)
 
 
 def _casa_glob(f: str, g: str) -> bool:
@@ -800,12 +1046,52 @@ def mudou_desde(snap: dict[str, dict], wt: Path, base_sha: str, cfg: dict, fora:
     return out
 
 
-def testes_da_tarefa(snap: dict[str, dict], cfg: dict) -> list[str]:
-    """Test files (cfg["test_globs"]) the task added or changed against the base, task files left out: read
-    from the snapshot taken before the green run, so a test rewritten by the task's code is not one of them."""
+def versionados_alterados(snap: dict[str, dict], wt: Path, cfg: dict) -> list[str]:
+    """`mudou_desde` for the checks that may leave new files behind (a gate's coverage report): tracked files only."""
+    vers = {l.strip('"') for c in (["ls-tree", "-r", "--name-only", "HEAD"], ["ls-files"]) for l in sh(["git", *c], wt).stdout.splitlines()}
+    return [f for f in mudou_desde(snap, wt, "HEAD", cfg, set()) if f in vers]
+
+
+def testes_da_tarefa(snap: dict[str, dict], cfg: dict, apagados: bool = False) -> list[str]:
+    """Test files (cfg["test_globs"]) the task added or changed against the base (or deleted, with `apagados`),
+    task files left out: read from the snapshot taken before the green run, so a test rewritten by the task's code
+    is not one of them."""
     tdir = cfg.get("tasks_dir", "docs/tarefas").rstrip("/") + "/"
     globs = cfg.get("test_globs", TEST_GLOBS)
-    return sorted(f for f, x in snap.items() if x["sha"] is not None and not f.startswith(tdir) and any(_casa_glob(f, g) for g in globs))
+    return sorted(f for f, x in snap.items() if (x["sha"] is None) == apagados and not f.startswith(tdir) and any(_casa_glob(f, g) for g in globs))
+
+
+AVISO = "aviso: "
+
+
+def avisos_testes_antigos(root: Path, cfg: dict, snap: dict[str, dict], base_sha: str) -> list[str]:
+    """Warnings for whoever accepts: the task changed or deleted tests the base already had."""
+    tinha = lambda f: sh(["git", "cat-file", "-e", f"{base_sha}:{f}"], root).returncode == 0
+    out = []
+    for verbo, apagados in (("altera", False), ("apaga", True)):
+        fs = [f for f in testes_da_tarefa(snap, cfg, apagados) if tinha(f)]
+        if fs:
+            out.append(f"{AVISO}{verbo} teste que já existia na base: {fs}")
+    return out
+
+
+# a red test that never reached an assertion: the module it imports does not exist on the base yet
+SO_IMPORT = re.compile(r"ModuleNotFoundError|ImportError|No module named|Cannot find module|ERR_MODULE_NOT_FOUND|Failed to resolve import"
+                       r"|unresolved import|cannot find package|no required module provides package|Could not preload resource|Could not resolve (?:script|class)")
+ASSERCAO = re.compile(r"AssertionError|AssertionFailed|\bFAIL: |Expected:|assertion .{0,80}failed|(?m:^E\s+assert\b)")
+
+
+def avisos_vermelho(saidas: list[str]) -> list[str]:
+    if saidas and all(SO_IMPORT.search(x) and not ASSERCAO.search(x) for x in saidas):
+        return [f"{AVISO}o vermelho do teste novo veio só de erro de import ou de módulo inexistente, não de asserção: "
+                "confira se o teste exercita o comportamento"]
+    return []
+
+
+def avisos_da_integracao(root: Path, cfg: dict, tid: str) -> list[str]:
+    """The warnings `juntar` wrote in the task's last `integrada` event."""
+    nota = next((e["nota"] for e in reversed(read_events(root, cfg)) if e["task"] == tid and e["evento"] == INTEGRADA), "")
+    return [AVISO + x for x in nota.split(f"; {AVISO}")[1:]]
 
 
 VERMELHO_NOTA = "teste novo não falha antes da mudança"
@@ -830,7 +1116,7 @@ def criterios_do_teste(t: Task, testes: list[str], cfg: dict) -> Task:
                 checks=[c for c in t.checks if (c[1] and c[1] in nomes) or any(_cita(c[0], f) for f in testes)])
 
 
-def checar_vermelho(root: Path, cfg: dict, t: Task, main_task_path: Path, wt: Path, say, base_sha: str, snap: dict[str, dict]) -> str:
+def checar_vermelho(root: Path, cfg: dict, t: Task, wt: Path, say, base_sha: str, snap: dict[str, dict], avisos: list | None = None) -> str:
     """The red-test rule of modules/tasks.md: a new test must fail before the change. '' when satisfied
     (or waived by the planner), else the note the task is returned with.
 
@@ -838,7 +1124,8 @@ def checar_vermelho(root: Path, cfg: dict, t: Task, main_task_path: Path, wt: Pa
     written onto a temporary checkout of the base registered at dispatch. Only the
     criteria tied to those files (`criterios_do_teste`) run there, through `rodar_criterios`, the same path
     that verifies the delivery, and one of them has to fail by itself: a criterion that does not cite the
-    new test proves nothing about it, and a timeout is not a red test.
+    new test proves nothing about it, and neither a timeout nor a crash after the success line is a red test.
+    `avisos` receives a warning when the red came only from a missing import. `wt` only names the checkout (`<wt>-base`).
     """
     if not cfg.get("exigir_vermelho", True):
         return ""
@@ -869,13 +1156,13 @@ def checar_vermelho(root: Path, cfg: dict, t: Task, main_task_path: Path, wt: Pa
     if r.returncode != 0:
         return f"não foi possível criar o checkout da base para conferir o vermelho: {r.stderr.strip()[:120]}"
     lentos: list[str] = []
+    saidas: dict[str, str] = {}
     try:
-        for c in cfg.get("prepare", []):
-            sh(c, tmp, timeout=1800)
+        preparar(tmp, cfg)
         for f in testes:
             (tmp / f).parent.mkdir(parents=True, exist_ok=True)
             (tmp / f).write_bytes(snap[f]["bytes"])  # the snapshot's bytes, never the worktree's after the green run
-        falhas = rodar_criterios(ligados, tmp, cfg, None, say=lambda m: None, timeouts=lentos)
+        falhas = rodar_criterios(ligados, tmp, {**cfg, "aceitar_queda_ao_sair": True}, None, say=lambda m: None, timeouts=lentos, saidas=saidas)
     finally:
         sh(["git", "worktree", "remove", "--force", str(tmp)], root)
     vermelhos = [f for f in falhas if f not in lentos]
@@ -884,6 +1171,8 @@ def checar_vermelho(root: Path, cfg: dict, t: Task, main_task_path: Path, wt: Pa
                 + (f" (TIMEOUT em {lentos} não conta como vermelho)" if lentos else ""))
     log_event(root, cfg, t.id, "nota", "harness", f"vermelho ok: {vermelhos} falham na base com {testes}")
     say(f"{t.id}: vermelho ok ({vermelhos} falham na base)")
+    if avisos is not None:
+        avisos += avisos_vermelho([saidas[f] for f in vermelhos])
     return ""
 
 
@@ -950,7 +1239,7 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     ficha_wt = wt / task_rel
 
     def parar(nota: str) -> bool:
-        say(f"{tid}: {nota}; worktree mantido")
+        say(f"{tid}: {nota}; worktree mantido; {como_liberar(cfg, tid)}")
         log_event(root, cfg, tid, "bloqueio", "harness", f"{nota}; worktree mantido")
         info["resultado"] = "fora_escopo"
         return False
@@ -960,8 +1249,7 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     mb, erro = conferir_base(root, cfg, tid, wt)
     if erro:
         return parar(erro)
-    for c in cfg.get("prepare", []):
-        sh(c, wt, timeout=1800)
+    preparar(wt, cfg)
     restore_generated(wt, cfg)
     changed = alterados_no_wt(wt, mb)
     # sessions and executors close their task in the versioned ledger and may append to the
@@ -971,7 +1259,7 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     fora = proibidos(changed, cfg, task_rel)
     fora += [f for f in scope_ok(changed, tmp, cfg, task_rel) if f not in fora]
     if fora:
-        say(f"{tid}: FORA DO ESCOPO {fora}; worktree mantido")
+        say(f"{tid}: FORA DO ESCOPO {fora}; worktree mantido; {como_liberar(cfg, tid)}")
         log_event(root, cfg, tid, "bloqueio", "harness", f"fora do escopo {fora}; worktree mantido")
         info["resultado"] = "fora_escopo"
         return False
@@ -979,6 +1267,7 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     # green criteria, red check). The red check and the commit use it; a later difference blocks the task
     so_ficha = {task_rel}
     snap = fotografar(wt, mb, so_ficha, blobs=True)
+    avisos = avisos_testes_antigos(root, cfg, snap, mb)
 
     def alterou() -> list[str]:
         return mudou_desde(snap, wt, mb, cfg, so_ficha)
@@ -988,15 +1277,16 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
     restore_generated(wt, cfg)
     n = len(t.tests) + len(t.checks)
     if falhas:
-        say(f"{tid}: testes falharam {falhas}; saídas em {run_dir}; worktree mantido")
+        say(f"{tid}: critérios falharam {falhas}; saídas em {run_dir}; worktree mantido; {como_liberar(cfg, tid)}")
         log_event(root, cfg, tid, "verificado", "—", f"falhou: testes {falhas} fora []")
+        log_event(root, cfg, tid, "bloqueio", "harness", f"critérios falharam {falhas}; saídas em {run_dir}; worktree mantido")
         info["resultado"] = "verif_falhou"
         return False
     log_event(root, cfg, tid, "verificado", "—", f"ok ({n} testes)")
     dif = alterou()
     if dif:
         return parar(f"a verificação alterou arquivos: {dif}")
-    nota = checar_vermelho(root, cfg, t, main_task_path, wt, say, mb, snap)
+    nota = checar_vermelho(root, cfg, t, wt, say, mb, snap, avisos)
     if nota:
         # returned, not integrated: the main checkout's task file gets the executor's report and the note,
         # with `status: devolvida`, so `run` does not dispatch it again until the planner answers
@@ -1031,16 +1321,20 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
         msg += "\n" + cfg["commit_trailer"]
     # `-- paths` commits those paths only: whatever else a test left staged stays out
     sh(["git", "commit", "-q", "-m", msg, "--", *keep], wt, check=True)
-    sha_harness = git("rev-parse HEAD", wt)
+    # the harness's commit and the base it sits on; `juntar` updates both when it rebases
+    feito = {"sha": git("rev-parse HEAD", wt), "pai": mb}
 
     def desfazer() -> None:
         # undo the harness's own commit: the worktree is again a delivered, uncommitted task on a registered
-        # base, and `integrar` runs every check from the start (a commit found in a worktree is never trusted)
-        pai = git("rev-parse HEAD~1", wt, check=False)
-        sh(["git", "reset", "-q", "--soft", "HEAD~1"], wt)
+        # base, and `integrar` runs every check from the start (a commit found in a worktree is never trusted).
+        # A branch that is not on that commit any more was moved by someone else: left as it is, on the base of the
+        # dispatch, so that the next `integrar` blocks it
+        if not _no_commit(root, wt, br, feito["sha"]):
+            return
+        sh(["git", "reset", "-q", "--soft", feito["pai"]], wt)
         ficha_wt.write_text(cap["texto"], encoding="utf-8")
-        if pai and pai != mb:
-            registrar_base(root, cfg, tid, pai)  # the rebase moved the work onto a newer base
+        if feito["pai"] != mb:
+            registrar_base(root, cfg, tid, feito["pai"])  # the rebase moved the work onto a newer base
 
     # what was committed is the snapshot, blob by blob: a file swapped between the last check and `git add` is caught
     arvore = dict(reversed(l.split("\t", 1)) for l in sh(["git", "ls-tree", "-r", "-z", "HEAD"], wt).stdout.split("\0") if "\t" in l)
@@ -1050,54 +1344,153 @@ def integrar_worktree(root: Path, cfg: dict, main_task_path: Path, cap: dict, wt
         desfazer()
         return parar(f"a verificação alterou arquivos: {trocados} (o conteúdo commitado não era o conferido)")
     # information for whoever reads the ledger, never a proof: `integrar` re-verifies every time
-    log_event(root, cfg, tid, "nota", "harness", f"{COMMIT_NOTA}{sha_harness}")
-    if juntar(root, cfg, tid, wt, br, base, task_rel, say, sha_harness):
+    log_event(root, cfg, tid, "nota", "harness", f"{COMMIT_NOTA}{feito['sha']}")
+    for a in avisos:
+        log_event(root, cfg, tid, "nota", "harness", a)
+    ok = False
+    try:
+        ok = juntar(root, cfg, cap, wt, br, base, task_rel, say, feito, run_dir, info, avisos)
+    finally:  # also when the gate is interrupted: the worktree goes back to a delivered task
+        if not ok:
+            desfazer()
+    if ok:
         info["resultado"] = INTEGRADA
-        return True
-    desfazer()
-    return False
+    return ok
 
 
-def juntar(root: Path, cfg: dict, tid: str, wt: Path, br: str, base: str, task_rel: str, say, sha_harness: str) -> bool:
-    """Rebase the harness's commit on base and fast-forward base to it. `integrada` is said, and the worktree
-    removed, only after the commit is confirmed to be in base."""
-    def falhou(nota: str) -> bool:
-        say(f"{tid}: {nota}; branch {br} mantido")
-        log_event(root, cfg, tid, "bloqueio", "harness", f"{nota}; branch {br} mantido")
-        return False
-
+def _no_commit(root: Path, wt: Path, br: str, sha: str) -> bool:
+    """Is the worktree on its own branch, and that branch on this commit?"""
     ref = f"refs/heads/{br}"
-    if sh(["git", "symbolic-ref", "-q", "HEAD"], wt).stdout.strip() != ref or git("rev-parse HEAD", wt, check=False) != sha_harness:
-        return falhou("o worktree não está no commit do harness antes do merge")
-    # leftovers the task did not own (engine noise: imports, uids, regenerated files) would block
-    # the rebase; the task is committed, and this worktree is removed after the merge
+    return (sh(["git", "rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], wt).stdout.split() == [sha, ref]
+            and sh(["git", "rev-parse", "-q", "--verify", ref], root).stdout.strip() == sha)
+
+
+def _limpar(wt: Path) -> None:
     sh(["git", "reset", "-q", "--hard", "HEAD"], wt)
     sh(["git", "clean", "-fdq"], wt)
-    # the run copies Bloqueios into the main checkout's task file; the branch's copy supersedes it
-    if sh(["git", "diff", "--quiet", "--", task_rel], root).returncode != 0:
-        sh(["git", "checkout", "--", task_rel], root)
-    r = sh(["git", "rebase", base], wt)
-    if r.returncode != 0:
-        sh(["git", "rebase", "--abort"], wt)
-        return falhou(f"conflito ao rebasear em {base}")
-    antes = git(f"rev-parse {base}", root, check=False)
-    tip = sh(["git", "rev-parse", "-q", "--verify", ref], root).stdout.strip()
-    # the branch must be exactly one commit, the harness's, on top of base
-    if not tip or git(f"rev-parse {tip}~1", root, check=False) != antes or git("rev-parse HEAD", wt, check=False) != tip:
-        return falhou("o branch da tarefa não é o commit do harness sobre a base; nada foi integrado")
-    r = sh(["git", "merge", "--ff-only", tip], root)
-    if r.returncode != 0:
-        return falhou(f"merge ff falhou: {r.stderr.strip()}")
-    if git(f"rev-parse {base}", root, check=False) != tip or sh(["git", "merge-base", "--is-ancestor", tip, base], root).returncode != 0:
+
+
+VOLTAS_MERGE = 3  # how many times a base that moves during the checks is followed
+
+
+def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_rel: str, say, feito: dict, run_dir: Path,
+           info: dict, avisos: list[str]) -> bool:
+    """Rebase the harness's commit on base, check the result (`conferir_rebaseado`) and fast-forward base to that
+    very commit. A base that moves meanwhile starts it over, up to VOLTAS_MERGE times. `integrada` is said, and the
+    worktree removed, only after the commit is confirmed to be in base."""
+    tid = cap["task"].id
+    ficha = root / task_rel
+
+    def falhou(nota: str) -> bool:
+        say(f"{tid}: {nota}; worktree mantido; {como_liberar(cfg, tid)}")
+        log_event(root, cfg, tid, "bloqueio", "harness", f"{nota}; worktree mantido")
+        return False
+
+    if not _no_commit(root, wt, br, feito["sha"]):
+        return falhou("o worktree não está no commit do harness antes do merge")
+    # leftovers the task did not own (engine noise the config declares: imports, uids, regenerated files) would
+    # block the rebase; anything else here appeared after the checks and is kept first
+    ruido = cfg.get("scope_ignore", []) + cfg.get("relatorios_gerados", []) + cfg.get("restore_generated", [])
+    restos = _pendentes(wt)
+    try:
+        if any(not any(fnmatch.fnmatch(f, g) for g in ruido) for f in restos):
+            resgatar(root, cfg, tid, wt, br, say)
+        elif restos:
+            say(f"{tid}: fora do commit, descartado (scope_ignore): {restos[:5]}" + (f" e mais {len(restos) - 5}" if len(restos) > 5 else ""))
+    except RuntimeError as e:
+        return falhou(f"não foi possível guardar o que sobrou no worktree: {_limpa(str(e))[:300]}")
+    _limpar(wt)
+    conferida = feito["pai"]  # the base the criteria already ran on
+    for _ in range(VOLTAS_MERGE):
+        antes = git(f"rev-parse refs/heads/{base}", root, check=False)
+        r = sh(["git", "rebase", antes], wt)
+        if r.returncode != 0:
+            sh(["git", "rebase", "--abort"], wt)
+            return falhou(f"conflito ao rebasear em {base}")
+        tip = git("rev-parse HEAD", wt, check=False)
+        # the branch must be exactly one commit, the harness's, on top of base
+        if git(f"rev-parse {tip}~1", root, check=False) != antes or not _no_commit(root, wt, br, tip):
+            return falhou("o branch da tarefa não é o commit do harness sobre a base; nada foi integrado")
+        feito.update(sha=tip, pai=antes)
+        if antes != conferida or cfg.get("gate_cmd"):
+            nota = conferir_rebaseado(root, cfg, cap["task"], wt, br, tip, antes != conferida, run_dir, say, info)
+            if _no_commit(root, wt, br, tip):
+                _limpar(wt)  # only what the checks themselves left: the tree was clean before them
+            if nota:
+                try:
+                    nota += f"; commit testado em {resgatar(root, cfg, tid, wt, br, say, tip)}"
+                except RuntimeError:
+                    nota += f"; commit testado: {tip}"
+                return falhou(nota)
+            conferida = antes
+        if git(f"rev-parse refs/heads/{base}", root, check=False) != antes:
+            say(f"{tid}: {base} andou durante a conferência; rebaseando de novo")
+            continue
+        if git("rev-parse --abbrev-ref HEAD", root, check=False) != base:
+            return falhou(f"o checkout principal saiu de {base}")
+        # the commit carries the planner's file as it was captured, plus the executor's sections: it supersedes the
+        # main checkout's copy, unless that one was edited since
+        salvo = ficha.read_bytes() if ficha.exists() else None
+        if salvo is not None and ficha.read_text(encoding="utf-8") != cap["plano"]:
+            return falhou(f"{task_rel} mudou no checkout principal durante a conferência")
+        if sh(["git", "diff", "--quiet", "--", task_rel], root).returncode != 0:
+            sh(["git", "checkout", "--", task_rel], root)
+        r = sh(["git", "merge", "--ff-only", tip], root)
+        if r.returncode != 0:
+            if salvo is not None:
+                ficha.write_bytes(salvo)
+            if git(f"rev-parse refs/heads/{base}", root, check=False) != antes:
+                continue
+            return falhou(f"merge ff falhou: {r.stderr.strip()}")
+        break
+    else:
+        return falhou(f"{base} andou {VOLTAS_MERGE} vezes durante a conferência; nada foi integrado")
+    if sh(["git", "merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], root).returncode != 0:
         return falhou(f"o commit do harness ({tip[:7]}) não está em {base} depois do merge; nada foi integrado")
     head = git("rev-parse --short HEAD", root)
     say(f"{tid}: INTEGRADA em {base} ({head}); falta o aceite: {cfg.get('harness_cmd', HARNESS_CMD)} aceitar {tid}")
-    log_event(root, cfg, tid, INTEGRADA, "harness", f"commit {head}; aceite do planejador ou do juiz pendente")
+    for a in avisos:
+        say(f"{tid}: {a}")
+    log_event(root, cfg, tid, INTEGRADA, "harness", "; ".join([f"commit {head}; aceite do planejador ou do juiz pendente"] + avisos))
     sh(["git", "worktree", "remove", "--force", str(wt)], root)
     sh(["git", "branch", "-d", br], root)
     if cfg.get("auto_push"):
         sh(["git", "push", "-q"], root)
     return True
+
+
+def conferir_rebaseado(root: Path, cfg: dict, t: Task, wt: Path, br: str, tip: str, criterios: bool, run_dir: Path, say, info: dict) -> str:
+    """Check the commit that is about to enter base: the task's criteria again when base moved since they ran
+    (`criterios`), then cfg["gate_cmd"]. '' when green and the worktree still is that commit, else the reason."""
+    tid = t.id
+    try:
+        preparar(wt, cfg)  # base may have brought new dependencies, and the worktree was just cleaned
+    except subprocess.TimeoutExpired:
+        return "prepare passou do tempo depois do rebase"
+    restore_generated(wt, cfg)
+    feitos = []
+    nota = ""
+    if criterios:
+        falhas = rodar_criterios(t, wt, cfg, run_dir, say=lambda m: None)
+        feitos.append(f"{len(t.tests) + len(t.checks)} testes depois do rebase")
+        if falhas:
+            nota = f"critérios falharam depois do rebase {falhas}: passavam antes de {cfg.get('base_branch', 'main')} andar; saídas em {run_dir}"
+    if not nota and cfg.get("gate_cmd"):
+        nota = rodar_gate(tid, wt, cfg, run_dir / f"{tid}.gate.log")
+        feitos.append("gate ok")
+    if nota:
+        info["resultado"] = "verif_falhou"
+        log_event(root, cfg, tid, "verificado", "—", f"falhou: {nota}")
+        return nota
+    restore_generated(wt, cfg)
+    if not _no_commit(root, wt, br, tip):
+        return "a conferência depois do rebase moveu o branch ou commitou no worktree"
+    dif = versionados_alterados({}, wt, cfg)
+    if dif:
+        return f"a conferência depois do rebase alterou arquivos versionados: {dif}"
+    log_event(root, cfg, tid, "verificado", "—", f"ok ({', '.join(feitos)})")
+    say(f"{tid}: conferida sobre a base atual ({', '.join(feitos)})")
+    return ""
 
 
 def cmd_integrar(root: Path, cfg: dict, tasks: dict, tid: str) -> int:
@@ -1132,6 +1525,7 @@ SO_HARNESS = {"custo", "verificado", INTEGRADA, "base"}  # not accepted by `log`
 LINHA_MD = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) · (\S+) · (\S+) · (.*?) · (.*)$")
 
 
+@functools.lru_cache(maxsize=None)  # every ledger event asks for it
 def main_root(root: Path) -> Path:
     """The main checkout, also when running inside a worktree: the live ledger lives there."""
     r = sh(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], root)
@@ -1334,6 +1728,11 @@ def cmd_log(root: Path, cfg: dict, tasks: dict, tid: str, evento: str, nota: str
         print("`log` não grava como sessão `harness` nem notas com o prefixo reservado do harness "
               f"(\"{COMMIT_NOTA.strip()}\"): essas só os comandos do harness escrevem")
         return 1
+    if evento == "pegar" and tid in tasks:
+        # the base of the red check of a session that commits as it goes (`base_da_sessao`)
+        ini = git("rev-parse HEAD", root, check=False)
+        if ini:
+            log_event(root, cfg, tid, "nota", "harness", f"inicio={ini}")
     ev = log_event(root, cfg, tid, evento, sessao or os.environ.get("HARNESS_SESSAO", ""), nota)
     print(md_line(ev))
     return 0
@@ -1356,12 +1755,66 @@ def restore_generated(root: Path, cfg: dict) -> None:
             sh(["git", "checkout", "--", f], root)
 
 
+def base_da_sessao(root: Path, cfg: dict, tid: str) -> tuple[str, bool]:
+    """(commit a session's work is compared with, whether it is a recorded starting point).
+
+    On a branch: where it left the base branch. On the base branch: HEAD when the session first took the task (`log
+    pegar`) since the last accept. Without either, HEAD, which only shows uncommitted work."""
+    head = git("rev-parse HEAD", root)
+    mb = git(f"merge-base HEAD {cfg.get('base_branch', 'main')}", root, check=False)
+    if mb and mb != head:
+        return mb, True
+    ini = ""
+    for e in read_events(root, cfg):
+        if e["task"] == tid and e["evento"] == "aceita":
+            ini = ""
+        m = re.match(r"inicio=([0-9a-f]{40})$", e["nota"]) if e["task"] == tid and e["sessao"] == "harness" else None
+        if m and not ini and sh(["git", "merge-base", "--is-ancestor", m.group(1), "HEAD"], root).returncode == 0:
+            ini = m.group(1)
+    return (ini, True) if ini else (head, False)
+
+
+def exigir_para_aceitar(root: Path, cfg: dict, t: Task, integrada: bool) -> str:
+    """What `run` demands before integrating and a session's accept would otherwise skip: a runnable criterion, a
+    test that was red before the change (or the planner's `vermelho: n/a — <motivo>`) and cfg["gate_cmd"].
+    '' when satisfied, else the reason. A task the harness integrated already had its red test checked."""
+    say = lambda m: print(m, flush=True)
+    dispensa = re.match(r"(?i)n\s*/?\s*a\b[\s—–:,-]*[^\s—–:,-]", t.vermelho)
+    if not t.tests and not t.checks and not dispensa:
+        return "nenhum critério executável: cite um teste ou um comando, ou escreva `vermelho: n/a — <motivo>` na ficha"
+    if not integrada:
+        base, marcada = base_da_sessao(root, cfg, t.id)
+        # other tasks may have landed since: only this task's files count
+        snap = {f: x for f, x in fotografar(root, base).items() if any(overlap(f, a) for a in t.files)}
+        if cfg.get("exigir_vermelho", True) and not t.vermelho and not marcada and not testes_da_tarefa(snap, cfg):
+            return ("vermelho não calculável: nenhum teste do escopo difere de HEAD e o ledger não tem o commit em que a sessão começou "
+                    "(`log <id> pegar` grava); se já foi conferido à mão, escreva `vermelho: n/a — <motivo>` na ficha")
+        avisos = avisos_testes_antigos(root, cfg, snap, base)
+        nota = checar_vermelho(root, cfg, t, main_root(root) / cfg.get("worktrees_dir", ".harness/worktrees") / t.id, say, base, snap, avisos)
+        if nota:
+            return nota
+        for a in avisos:
+            say(f"{t.id}: {a}")
+            log_event(root, cfg, t.id, "nota", "harness", a)
+    if cfg.get("gate_cmd"):
+        antes = fotografar(root, "HEAD")
+        nota = rodar_gate(t.id, root, cfg, main_root(root) / ".harness" / "runs" / "verificar" / f"{t.id}.gate.log")
+        dif = [] if nota else versionados_alterados(antes, root, cfg)
+        if nota or dif:
+            return nota or f"o gate alterou arquivos versionados: {dif}"
+    return ""
+
+
 def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, prepare: bool, sessao: str,
                   dry: bool = False) -> int:
     t = tasks.get(tid)
     if not t:
         print(f"{tid} não existe")
         return 1
+    if aceitar and main_root(root).resolve() != root:
+        # the accept is judged by the planner's criteria and waiver, not by the copy in the session's worktree
+        plano = _texto_planejador(main_root(root), cfg, main_root(root) / t.path.relative_to(root))
+        t = parse_texto(plano, t.path, cfg) if plano else t
     if dry:  # run the criteria only: no scope, no ledger, no acceptance
         falhas = rodar_criterios(t, root, cfg, None)
         restore_generated(root, cfg)
@@ -1370,8 +1823,7 @@ def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, p
         print(f"{tid}: {'ok' if not falhas else 'falhou: ' + str(falhas)} (dry-run, nada registrado)")
         return 1 if falhas else 0
     if prepare:
-        for c in cfg.get("prepare", []):
-            sh(c, root, timeout=1800)
+        preparar(root, cfg)
     restore_generated(root, cfg)
     rel = t.path.relative_to(root).as_posix()
     tmp = Task(id=t.id, path=t.path, files=t.files + cfg.get("shared_append", []) + [cfg.get("ledger", "docs/tarefas/ledger.md")])
@@ -1393,6 +1845,14 @@ def cmd_verificar(root: Path, cfg: dict, tasks: dict, tid: str, aceitar: bool, p
     if falhas or fora:
         return 1
     if aceitar:
+        integrada = estados(tasks, read_events(root, cfg), cfg)[tid]["estado"] == INTEGRADA
+        motivo = exigir_para_aceitar(root, cfg, t, integrada)
+        if motivo:
+            log_event(root, cfg, tid, "nota", "harness", f"aceite recusado: {motivo}")
+            print(f"{tid}: não aceita: {motivo}")
+            return 1
+        for a in avisos_da_integracao(root, cfg, tid) if integrada else []:
+            print(f"{tid}: {a}")
         marcar_ficha(t.path, "aceita", f"aceita ({time.strftime('%Y-%m-%d')})")
         log_event(root, cfg, tid, "aceita", sessao or "master", "verificar PASSOU")
         custo_resultado(root, cfg, tid, "aceita")
@@ -1404,25 +1864,50 @@ def _quem(sessao: str) -> str:
     return sessao or os.environ.get("HARNESS_SESSAO", "") or "master"
 
 
-def cmd_aceitar(root: Path, cfg: dict, tasks: dict, tid: str, nota: str, sessao: str) -> int:
-    """The planner or the judge accepts an integrated (or delivered) task: ledger and task file."""
+def _verificada(evs: list[dict], tid: str) -> bool:
+    """Did `verificar` pass, with at least one test, since the task was last taken, returned or blocked?"""
+    ok = False
+    for e in evs:
+        if e["task"] == tid and e["evento"] in ("pegar", "devolvida", "bloqueio"):
+            ok = False
+        elif e["task"] == tid and e["evento"] == "verificado":
+            ok = bool(re.match(r"ok \((?!0 )", e["nota"]))
+    return ok
+
+
+def cmd_aceitar(root: Path, cfg: dict, tasks: dict, tid: str, nota: str, sessao: str, sem_verificacao: str | None = None) -> int:
+    """The planner or the judge accepts an integrated (or delivered) task: ledger and task file. A delivered task
+    that no command verified needs `--sem-verificacao "<motivo>"`, which the ledger records."""
     t = tasks.get(tid)
     if not t:
         print(f"{tid} não existe")
         return 1
-    st = estados(tasks, read_events(root, cfg), cfg)[tid]["estado"]
+    evs = read_events(root, cfg)
+    st = estados(tasks, evs, cfg)[tid]["estado"]
     if st == "aceita":
         print(f"{tid}: já está aceita")
         return 0
     if st not in (INTEGRADA, "entregue"):
         print(f"{tid}: estado '{st}'; só se aceita tarefa integrada ou entregue")
         return 1
+    if st == "entregue":
+        h = cfg.get("harness_cmd", HARNESS_CMD)
+        if _verificada(evs, tid):
+            nota = f"{nota or 'aceita depois da revisão'} (sem integração: vermelho e gate não conferidos)"
+        elif _limpa(sem_verificacao or ""):
+            nota = "; ".join(x for x in (f"sem verificação: {_limpa(sem_verificacao)}", nota) if x)
+        else:
+            print(f"{tid}: entregue, mas nunca verificada nem integrada. Rode `{h} verificar {tid} --aceitar`, ou aceite sem teste "
+                  f"dizendo por quê: {h} aceitar {tid} --sem-verificacao \"<motivo>\"")
+            return 1
+    for a in avisos_da_integracao(root, cfg, tid) if st == INTEGRADA else []:
+        print(f"{tid}: {a}")
     quem = _quem(sessao)
     marcar_ficha(t.path, "aceita", f"aceita ({time.strftime('%Y-%m-%d')}) por {quem}" + (f": {_limpa(nota)}" if nota else ""))
     log_event(root, cfg, tid, "aceita", quem, nota or "aceita depois da revisão")
     custo_resultado(root, cfg, tid, "aceita")
     if st == "entregue":
-        print(f"  aviso: {tid} estava só entregue, sem integração do harness; confira com `verificar {tid}`")
+        print(f"  aviso: {tid} estava só entregue, sem integração do harness: {nota}")
     dep = [o.id for o in tasks.values() if tid in o.deps]
     print(f"{tid}: aceita (ledger e ficha; falta commitar a ficha)" + (f"; libera {', '.join(dep)}" if dep else ""))
     return 0
@@ -1518,6 +2003,8 @@ def cmd_checar(root: Path, cfg: dict, tasks: dict, ids: list[str]) -> int:
         for d in tasks[tid].deps:
             if d in est and est[d]["estado"] == INTEGRADA and INTEGRADA not in lib:
                 print(f"{tid}: nota: depende de {d}, integrada e ainda não aceita; só despacha depois de `aceitar {d}`")
+    if not cfg.get("gate_cmd"):
+        print("aviso: sem gate_cmd na config, só os testes citados na ficha rodam antes de integrar (modules/setup.md)")
     for p in probs:
         print(p)
     print(f"checar: {len(probs)} problemas")
@@ -1604,8 +2091,12 @@ def _familias(root: Path, cfg: dict, models: dict | None = None) -> dict[str, st
 
 
 def familia_sem_versao(root: Path, cfg: dict, modelo: str) -> bool:
-    """A name without a version ('sol') while no table can say which one it is: it must never reach an executor."""
-    return bool(modelo) and not re.search(r"\d", modelo) and not _familias(root, cfg)
+    """A name without a version ('sol') that no table can explain: it must never reach an executor. With the skill's
+    table readable the name is known not to be a family, so a project's own model (`llama-local`) goes through."""
+    if not modelo or re.search(r"\d", modelo) or _mais_novos(_json_dados(root, {}, "models_path", "models.json")):
+        return False
+    do_projeto = (_json_dados(root, cfg, "models_path", "models.json") or {}).get("entradas", [])
+    return not any(modelo in (e.get("familia"), e.get("modelo")) for e in do_projeto)
 
 
 def dados_modelos(root: Path, cfg: dict) -> tuple[dict | None, dict | None]:
@@ -1861,10 +2352,15 @@ def _avisos_fallback(root: Path, cfg: dict, only: set[str]) -> list[str]:
 
 def cmd_modelos(root: Path, cfg: dict, verificar: bool) -> int:
     models, routing = dados_modelos(root, cfg)
-    if routing is None or models is None:
-        print("sem " + " nem ".join(n for n, d in (("models.json", models), ("routing.json", routing)) if d is None)
-              + " (ver modules/models.md); as tarefas usam cfg[\"modelos\"] e modelo_padrao")
+    if routing is None:
+        print("sem " + ("models.json nem " if models is None else "") + "routing.json (ver modules/models.md); as tarefas usam cfg[\"modelos\"] e modelo_padrao")
         return 1 if verificar else 0
+    if models is None:
+        print("sem models.json legível (ver modules/models.md): o run segue os planos do routing.json; " + (
+            "as famílias usam a tabela da skill" if _familias(root, cfg) else "as famílias são recusadas, porque nenhuma tabela diz a versão"))
+        if verificar:
+            return 1
+        models = {}
     if verificar:
         return _modelos_verificar(models, routing, cfg)
     evs = read_events(root, cfg)
@@ -1962,7 +2458,9 @@ def cmd_brief(root: Path, cfg: dict, tasks: dict, tid: str, sessao: str) -> int:
         linhas[-1] = "Modelo sugerido: " + (" · ".join(x for x in (esc["executor"], esc["modelo"], esc["esforco"]) if x) or "—")
         linhas.append(f"Escolha: {_escolha_txt(esc)}" if esc["origem"] != "config" else f"Escolha: classe {esc['classe']} → config (cfg modelos.{t.tipo})")
         if esc["executor"] == "claude-code":
-            fam = _entrada(dados_modelos(root, cfg)[0], esc["modelo"], esc["esforco"]).get("familia") or esc["modelo"]
+            # the project's table first, then the skill's own, like the plan's version
+            fam = next((e["familia"] for d in (cfg, {}) for e in (_json_dados(root, d, "models_path", "models.json") or {}).get("entradas", [])
+                        if e.get("modelo") == esc["modelo"] and e.get("familia")), esc["modelo"])
             linhas.append(f"Subagent do Claude Code: passe `model: {fam}` e `effort: {esc['esforco']}` na chamada Agent")
     linhas += [
         "",
@@ -2126,7 +2624,7 @@ def cmd_proxima(root: Path, cfg: dict, tasks: dict) -> int:
         elif st == "rodando":
             acao = f"aguardar {e['dono'] or 'a sessão'} (último evento {ev.get('ts', '?')})"
         elif st == "bloqueada":
-            acao = f"master: responder o bloqueio ({ev.get('nota', '')}) e voltar a tarefa para pronta"
+            acao = f"master: responder o bloqueio ({ev.get('nota', '')}); {como_liberar(cfg, t.id)}"
         elif st == "entregue":
             acao = f"master: {h} verificar {t.id} --aceitar"
         elif st == INTEGRADA:
@@ -2690,6 +3188,7 @@ def main() -> int:
     ap.add_argument("--custo", default="")
     ap.add_argument("--aceitar", action="store_true")
     ap.add_argument("--sem-prepare", action="store_true")
+    ap.add_argument("--sem-verificacao", default=None, help="aceitar: motivo para aceitar uma entrega que nenhum comando verificou")
     ap.add_argument("--html", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--esperar-cota", action="store_true")
@@ -2755,13 +3254,14 @@ def main() -> int:
         if not a.args:
             print("uso: harness.py integrar T-NNNN")
             return 1
-        return cmd_integrar(root, cfg, tasks, a.args[0].upper())
+        tid = a.args[0].upper()
+        return com_slot(root, cfg, tid, False, lambda c: cmd_integrar(root, c, tasks, tid))
     elif a.cmd in ("aceitar", "devolver"):
         if not a.args:
             print(f"uso: harness.py {a.cmd} T-NNNN " + ('["<nota>"]' if a.cmd == "aceitar" else '"<nota>"') + " [--sessao nome]")
             return 1
-        f = cmd_aceitar if a.cmd == "aceitar" else cmd_devolver
-        return f(root, cfg, tasks, a.args[0].upper(), " ".join(a.args[1:]), a.sessao)
+        resto = (root, cfg, tasks, a.args[0].upper(), " ".join(a.args[1:]), a.sessao)
+        return cmd_aceitar(*resto, a.sem_verificacao) if a.cmd == "aceitar" else cmd_devolver(*resto)
     elif a.cmd == "custo":
         return cmd_custo(root, cfg, tasks, a)
     elif a.cmd in ("log", "brief", "verificar", "fechar"):
@@ -2777,7 +3277,9 @@ def main() -> int:
         if a.cmd == "brief":
             return cmd_brief(root, cfg, tasks, tid, a.sessao)
         if a.cmd == "verificar":
-            return cmd_verificar(root, cfg, tasks, tid, a.aceitar, not a.sem_prepare and not a.dry_run, a.sessao, a.dry_run)
+            # an accept uses the task's own slot and refuses to run beside another process working on it
+            return com_slot(root, cfg, tid, not a.aceitar or a.dry_run, lambda c: cmd_verificar(
+                root, c, tasks, tid, a.aceitar, not a.sem_prepare and not a.dry_run, a.sessao, a.dry_run))
         return cmd_fechar(root, cfg, tasks, tid, a.custo)
     elif a.cmd == "checar":
         if not a.args:
