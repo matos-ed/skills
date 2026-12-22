@@ -191,6 +191,45 @@ class NadaSePerde(unittest.TestCase):
             self.assertIn(f, nota)
         self.assertEqual([f.read_text(encoding="utf-8") for f in p.sobras("a.import")], ["novo"])
 
+    def test_nota_de_sobras_e_curta_e_a_lista_completa_fica_junto_das_copias(self):
+        ruido = {f"pasta/com/nome/comprido/arquivo-{i:03}.import": "novo" for i in range(60)}
+        p = Repo(self, {"T-0001": {"entrega": {**ENTREGA, **ruido, "velho.import": None}}}, {"scope_ignore": ["*.import"]}, {"velho.import": "v"})
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+        (nota,) = [n for n in p.notas("nota") if "descartado" in n]
+        self.assertLess(len(nota), 700)
+        self.assertIn("e mais 56", nota)
+        (lista,) = (p.r / ".harness" / "runs" / "sobras").glob("T-0001-*.txt")
+        linhas = lista.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(linhas), 61)
+        self.assertIn("apagado\tvelho.import", linhas)
+        self.assertIn("copiado\tpasta/com/nome/comprido/arquivo-059.import", linhas)
+
+    def test_pasta_movida_a_mao_guarda_o_commit_e_nao_mexe_em_outro_worktree(self):
+        p = Repo(self, {"T-0001": {"status": "bloqueada"}})
+        p.h("run")
+        p.git("checkout", "-q", "--detach", cwd=p.wt())
+        p.git("add", "-A", cwd=p.wt())
+        p.git("commit", "-q", "-m", "solto", cwd=p.wt())
+        solto = p.git("rev-parse", "HEAD", cwd=p.wt())
+        outro = p.tmp / "outro"
+        p.git("worktree", "add", "-q", "--detach", str(outro))
+        outro.rename(p.tmp / "disco-fora")
+        p.wt().rename(p.tmp / "movida")
+        p.executor(arquivos=ENTREGA)
+        p.libera()
+        rc, out = p.h("run")
+        self.assertEqual(rc, 0, out)
+        (r,) = p.resgates()
+        p.git("merge-base", "--is-ancestor", solto, r)
+        self.assertIn("/outro", p.git("worktree", "list"))
+
+    def test_nome_com_acento_em_pode_editar(self):
+        p = Repo(self, {"T-0001": {"editar": "`calc.py`, `ação nova.py` (novo), `tests/test_novo.py` (novo)", "entrega": {**ENTREGA, "ação nova.py": "X = 1\n"}}})
+        rc, out = p.h("run")
+        self.assertEqual((rc, p.commits()), (0, 2), out)
+        self.assertEqual(p.le("ação nova.py"), "X = 1\n")
+
     GERADO = {"cfg": {"restore_generated": ["gerado.txt"]}, "arquivos": {"gerado.txt": "v1\n"}}
     COM_GERADO = "`calc.py`, `gerado.txt`, `tests/test_novo.py` (novo)"
 

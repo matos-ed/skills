@@ -724,6 +724,9 @@ def guardar_sobras(root: Path, tid: str, wt: Path, files: list[str], sobras: dic
             (d / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(wt / f, d / f)
         sobras[f] = d / f if (wt / f).is_file() else None
+    if sobras:  # next to the copies: the full list, deletions included, for a ledger note that only sums it up
+        d.parent.mkdir(parents=True, exist_ok=True)
+        Path(f"{d}.txt").write_text("".join(f"{'copiado' if c else 'apagado'}\t{f}\n" for f, c in sobras.items()), encoding="utf-8")
 
 
 def devolver_sobras(tid: str, wt: Path, sobras: dict, say) -> None:
@@ -754,6 +757,15 @@ def gerados_alterados(wt: Path, cfg: dict) -> list[str]:
     return [f for f in sh(["git", "diff", "--name-only", "-z", "--", *ger], wt, check=True).stdout.split("\0") if f] if ger else []
 
 
+def _head_registrado(root: Path, wt: Path) -> str:
+    """The commit git has on record for the worktree at `wt`, '' when it has none."""
+    for bloco in sh(["git", "worktree", "list", "--porcelain"], root, check=True).stdout.split("\n\n"):
+        d = dict(l.partition(" ")[::2] for l in bloco.splitlines())
+        if d.get("worktree") and Path(d["worktree"]).resolve() == wt.resolve():
+            return d.get("HEAD", "")
+    return ""
+
+
 def resgatar(root: Path, cfg: dict, tid: str, wt: Path, br: str, say, commit: str = "") -> str:
     """Called before the harness drops a task's worktree or branch: whatever would be lost (uncommitted changes, new
     files, commits outside base, or just `commit`) goes to a branch `resgate/<id>-<date-time>`, named in the output
@@ -770,6 +782,8 @@ def resgatar(root: Path, cfg: dict, tid: str, wt: Path, br: str, say, commit: st
                 pontas.append(sh(["git", "rev-parse", "HEAD"], wt, check=True).stdout.strip())
             elif any(wt.iterdir()):
                 raise RuntimeError(f"{wt} tem arquivos e não é um worktree deste repositório")
+        else:  # folder moved or deleted by hand: git still knows which commit it was on
+            pontas.append(_head_registrado(root, wt))
         pontas.append(sh(["git", "rev-parse", "-q", "--verify", f"refs/heads/{br}"], root).stdout.strip())
     fora = [s for s in dict.fromkeys(pontas) if s and sh(["git", "rev-list", "-n1", s, "--not", base], root, check=True).stdout.strip()]
     if not pend and not fora:
@@ -941,9 +955,11 @@ def run(root: Path, cfg: dict, max_n: int, only: set[str], dry: bool, esperar_co
             cfg_t = {**cfg, "_env": slot["env"]}
             try:
                 resgatar(root, cfg, t.id, wt, br, say)
-                if wt.exists():
-                    sh(["git", "worktree", "remove", "--force", str(wt)], root)
-                sh(["git", "worktree", "prune"], root)  # a folder moved or deleted by hand still holds the branch
+                if wt.exists() and not any(wt.iterdir()):
+                    wt.rmdir()
+                # also when the folder is gone: its record still holds the branch. Not `worktree prune`, which would
+                # drop the record of any other worktree whose folder is away (an unplugged disk).
+                sh(["git", "worktree", "remove", "--force", str(wt)], root)
                 sh(["git", "branch", "-D", br], root)
                 git(f'worktree add "{wt}" -b {br} {base}', root)
             except (RuntimeError, OSError) as e:
@@ -1245,15 +1261,14 @@ def marcar_ficha(p: Path, status: str, resultado: str, texto: str | None = None)
 def alterados_no_wt(wt: Path, base_sha: str) -> list[str]:
     """Every path the worktree changed against the commit it started from: committed, staged, unstaged and
     untracked. `git status` alone would miss what a commit made inside the worktree carries."""
-    out: list[str] = []
-    linhas = sh(["git", "diff", "--name-only", base_sha], wt).stdout.splitlines()
-    linhas += sh(["git", "ls-files", "--others", "--exclude-standard"], wt).stdout.splitlines()
-    linhas += [l[3:].split(" -> ")[-1] for l in sh(["git", "status", "--porcelain", "-uall"], wt).stdout.splitlines()]
-    for l in linhas:
-        f = l.strip().strip('"')
-        if f and f not in out:
-            out.append(f)
-    return out
+    linhas = sh(["git", "diff", "--name-only", "-z", base_sha], wt).stdout.split("\0")  # -z: names as they are, unquoted
+    linhas += sh(["git", "ls-files", "--others", "--exclude-standard", "-z"], wt).stdout.split("\0")
+    st = iter(sh(["git", "status", "--porcelain", "-uall", "-z"], wt).stdout.split("\0"))
+    for l in st:
+        linhas.append(l[3:])
+        if l[:1] in ("R", "C"):
+            next(st, None)  # the name it had before
+    return [f for f in dict.fromkeys(linhas) if f]
 
 
 def proibidos(changed: list[str], cfg: dict, task_rel: str) -> list[str]:
@@ -1525,7 +1540,7 @@ def juntar(root: Path, cfg: dict, cap: dict, wt: Path, br: str, base: str, task_
         say(f"{tid}: {a}")
     if sobras:
         say(f"{tid}: fora do commit, descartado: {_resumo(sobras)}; cópias em {_pasta_sobras(sobras)}")
-        log_event(root, cfg, tid, "nota", "harness", f"fora do commit, descartado ao integrar: {list(sobras)}; cópias em {_pasta_sobras(sobras)}")
+        log_event(root, cfg, tid, "nota", "harness", f"fora do commit, descartado ao integrar: {_resumo(sobras)}; cópias em {_pasta_sobras(sobras)}; lista completa em .harness/runs/sobras/{tid}-*.txt")
     log_event(root, cfg, tid, INTEGRADA, "harness", "; ".join([f"commit {head}; aceite do planejador ou do juiz pendente"] + avisos))
     sh(["git", "worktree", "remove", "--force", str(wt)], root)
     sh(["git", "branch", "-d", br], root)
