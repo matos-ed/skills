@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { runCheck } from '../lib/check.mjs';

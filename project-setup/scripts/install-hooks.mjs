@@ -1,8 +1,9 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 // Installs the brain hooks of this clone. Dry run by default; --apply writes.
 //   git     core.hooksPath -> <this folder>/hooks (commit-msg), LF line endings (sh scripts and
 //           generated brain files), executable bit
-//   claude  .claude/settings.json: SessionStart prints the brain session text
+//   claude  .claude/settings.json: SessionStart prints the brain session text; PreToolUse on file
+//           edits runs recall.mjs (the rules of a file again, after a context compaction)
 //   codex   .codex/hooks.json: the same, generated per clone (absolute path), kept out of git
 // Merges are idempotent and keep every hook that is already there. A core.hooksPath that is
 // already set (husky, another tool) is never overwritten: the output explains how to chain.
@@ -44,6 +45,19 @@ export function renderSession(config) {
 /** SessionStart group for .claude/settings.json (templates/hooks/claude-settings.fragment.json). */
 export function claudeEntry(config) {
   return { hooks: [{ type: 'command', command: `cat "\${CLAUDE_PROJECT_DIR:-.}/${config.sessionFile}"`, timeout: 10 }] };
+}
+
+/** PreToolUse group for .claude/settings.json (templates/hooks/claude-settings.fragment.json). */
+export function preEditEntry(scriptsRel) {
+  // It runs at every edit: node on PATH is called directly (one process less), hooks/recall.sh
+  // finds it otherwise. Guarded and ending in `exit 0`: exit code 2 would block the edit.
+  const command = [
+    `d="\${CLAUDE_PROJECT_DIR:-.}/${scriptsRel}"`,
+    '[ -f "$d/recall.mjs" ] && command -v node >/dev/null 2>&1 && { node "$d/recall.mjs" 2>/dev/null; exit 0; }',
+    '[ -f "$d/hooks/recall.sh" ] && sh "$d/hooks/recall.sh"',
+    'exit 0',
+  ].join('; ');
+  return { matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command, timeout: 10 }] };
 }
 
 /** SessionStart group for .codex/hooks.json (templates/hooks/codex-hooks.fragment.json). */
@@ -139,11 +153,19 @@ export function installHooks(root, config, { apply = false, targets = null, scri
 
   if (picked.includes('git')) installGit(root, config, { rel, hooksRel, apply, add, done });
   if (picked.includes('claude')) {
-    installJson(root, '.claude/settings.json', claudeEntry(config), { target: 'claude', apply, add, done });
+    const events = [['SessionStart', claudeEntry(config)]];
+    const missing = [`${rel}/recall.mjs`, `${hooksRel}/recall.sh`, `${hooksRel}/find-node.sh`].filter((f) => !existsSync(join(root, f)));
+    if (missing.length) add('claude', missing[0], 'manual', 'hook script is missing: recopy the skill scripts (hooks/ and lib/ included)');
+    else {
+      // A CRLF sh script does not run.
+      toLf(root, [`${hooksRel}/recall.sh`, `${hooksRel}/find-node.sh`], { target: 'claude', apply, add, done });
+      events.push(['PreToolUse', preEditEntry(rel)]);
+    }
+    installJson(root, '.claude/settings.json', events, { target: 'claude', apply, add, done });
   }
   if (picked.includes('codex')) {
     const file = '.codex/hooks.json';
-    installJson(root, file, codexEntry(config, root), { target: 'codex', apply, add, done });
+    installJson(root, file, [['SessionStart', codexEntry(config, root)]], { target: 'codex', apply, add, done });
     // It carries this clone's absolute path: keep it out of git.
     if (gitTry(root, ['ls-files', '--error-unmatch', '--', file]) !== null) {
       add('codex', '.gitignore', 'manual', `${file} is tracked and now holds an absolute path of this clone: untrack it (git rm --cached ${file}) and add it to .gitignore`);
@@ -183,6 +205,18 @@ export function hooksPathScope(root) {
   return value ? { scope: 'global', value } : { scope: null, value: null };
 }
 
+function toLf(root, files, { target, apply, add, done }) {
+  for (const f of files) {
+    const abs = join(root, f);
+    if (!existsSync(abs)) continue;
+    const text = readFileSync(abs, 'utf8');
+    if (text.includes('\r')) {
+      if (apply) writeText(abs, text.replace(/\r\n?/g, '\n'));
+      add(target, f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
+    }
+  }
+}
+
 function installGit(root, config, { rel, hooksRel, apply, add, done }) {
   if (gitTry(root, ['rev-parse', '--git-dir']) === null) {
     add('git', 'core.hooksPath', 'manual', 'not a git repository: run git init, then this installer again');
@@ -205,15 +239,7 @@ function installGit(root, config, { rel, hooksRel, apply, add, done }) {
     if (apply) writeText(attrsAbs, `${attrs}${attrs === '' || attrs.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`);
     add('git', '.gitattributes', done('changed', 'change'), done(`added ${missing.length} line-ending rule(s)`, `would add ${missing.length} line-ending rule(s) (LF for the sh scripts and the generated brain files)`));
   }
-  for (const f of [hook, `${hooksRel}/find-node.sh`, `${rel}/bin/brain`]) {
-    const abs = join(root, f);
-    if (!existsSync(abs)) continue;
-    const text = readFileSync(abs, 'utf8');
-    if (text.includes('\r')) {
-      if (apply) writeText(abs, text.replace(/\r\n?/g, '\n'));
-      add('git', f, done('changed', 'change'), done('converted CRLF to LF', 'has CRLF line endings: would convert to LF'));
-    }
-  }
+  toLf(root, [hook, `${hooksRel}/find-node.sh`, `${rel}/bin/brain`], { target: 'git', apply, add, done });
   // The generated files of a checkout made before the rule may still be CRLF, and even when they
   // are LF already (a build ran before the rule, or the rule came in a pull) the index keeps the
   // size of the CRLF checkout: git then shows them as modified with an empty diff after every
@@ -302,20 +328,24 @@ function installGit(root, config, { rel, hooksRel, apply, add, done }) {
   else add('git', 'core.hooksPath', 'manual', `could not write core.hooksPath to the git config of this repo (it reads "${written ?? ''}"): run git config --local core.hooksPath ${hooksRel}`);
 }
 
-function installJson(root, file, entry, { target, apply, add, done }) {
+function installJson(root, file, events, { target, apply, add, done }) {
   const abs = join(root, file);
   const read = readJsonFile(abs);
   if (read.error) {
     add(target, file, 'manual', `not valid JSON (${read.error}); not touched. Fix it, then run the installer again`);
     return;
   }
-  const { doc, changed, how } = mergeHook(read.doc, 'SessionStart', entry);
-  if (!changed) {
-    add(target, file, 'ok', 'SessionStart hook present');
-    return;
+  let doc = read.doc;
+  const merged = events.map(([event, entry]) => {
+    const r = mergeHook(doc, event, entry);
+    doc = r.doc;
+    return { event, ...r };
+  });
+  if (apply && merged.some((r) => r.changed)) writeText(abs, jsonText(doc));
+  for (const { event, changed, how } of merged) {
+    if (!changed) add(target, file, 'ok', `${event} hook present`);
+    else add(target, file, done('changed', 'change'), `${done('', 'would: ')}${event} hook ${how}${read.exists ? ' (existing hooks kept)' : ' (new file)'}`);
   }
-  if (apply) writeText(abs, jsonText(doc));
-  add(target, file, done('changed', 'change'), `${done('', 'would: ')}SessionStart hook ${how}${read.exists ? ' (existing hooks kept)' : ' (new file)'}`);
 }
 
 function main(argv) {

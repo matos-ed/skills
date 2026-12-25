@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 // Installs the day-to-day `brain` skill into the project (a stamped copy per project, rendered
 // from templates/brain-skill with the project's config) plus a MANIFEST.json with the version and
 // a sha256 per file, so `check` can tell an edited or outdated copy. Dry run by default.

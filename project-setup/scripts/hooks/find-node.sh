@@ -1,4 +1,4 @@
-# project-setup v0.3.0
+# project-setup v0.4.0
 # Sourced (not executed) by hooks/commit-msg and bin/brain. Sets NODE to a node binary even when
 # node is not on PATH (Git Bash on Windows with nvm-windows, GUI git clients). Order: PATH,
 # $NVM_SYMLINK, the newest version in $NVM_HOME or %LOCALAPPDATA%\nvm, nvm on macOS/Linux,

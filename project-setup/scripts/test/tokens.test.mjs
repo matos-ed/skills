@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -101,7 +101,7 @@ test('CRLF files count the same as LF', async () => {
 test('usage errors exit 2; version works; macro expansion unit', async () => {
   const repo = makeRepo(CONFIG, FILES);
   assert.equal((await runTokens(repo.root, '--nope')).status, 2);
-  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.3.0');
+  assert.equal((await runTokens(repo.root, 'version')).stdout.trim(), 'project-setup 0.4.0');
   const m = { nodes: [{ path: 'n/a', tokens: 1 }, { path: 'n/b', tokens: 5 }], phases: [{ path: 'p/1', tokens: 2 }] };
   assert.deepEqual(expandScenario(['x', '@largestNodes:1', '@largestPhase', 'x'], m), ['x', 'n/b', 'p/1']);
   assert.deepEqual(expandScenario(['@largestPhase'], { nodes: [], phases: [] }), []);

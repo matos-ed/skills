@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 // End-of-phase gate: runs the configured steps, logs to .gate/logs, prints a summary only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

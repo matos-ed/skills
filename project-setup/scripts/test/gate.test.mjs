@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -306,7 +306,7 @@ test('usage errors exit 2; version works', async () => {
   assert.equal((await runGate(repo.root, '--since', 'no-such-ref-xyz')).status, 2);
   const v = await runGate(repo.root, 'version');
   assert.equal(v.status, 0);
-  assert.equal(v.stdout.trim(), 'project-setup 0.3.0');
+  assert.equal(v.stdout.trim(), 'project-setup 0.4.0');
 });
 
 test('skipped steps have no log, stale logs are cleaned, service failure records elapsed time', async () => {

@@ -1,12 +1,21 @@
 # Hooks
 
-Two kinds of hook, both installed by `node tools/project-setup/install-hooks.mjs` (dry run; `--apply` writes):
+Three kinds of hook, all installed by `node tools/project-setup/install-hooks.mjs` (dry run; `--apply` writes):
 
 | Hook | Where | Does |
 |---|---|---|
 | git `commit-msg` | `core.hooksPath` = `tools/project-setup/hooks` | Blocks a commit that changes mapped code without updating the node or carrying the waiver trailer |
 | SessionStart (Claude Code) | `.claude/settings.json` | Prints `docs/brain/session.txt`: read the INDEX, run `where`, the node is a hint |
 | SessionStart (Codex) | `.codex/hooks.json`, per clone, gitignored | Same text; needs an absolute path on Windows, so it is generated in each clone |
+| PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (Claude Code) | `.claude/settings.json` | After a context compaction, the first edit of a mapped file brings the rules that cover it back |
+
+## Rules again after a compaction
+
+A compaction summarizes the context and the rules read before are gone; in one measured case only 5 of 19 subagents read them again before editing code, and an instruction in text is summarized away too, so this is a hook (`recall.mjs`; `hooks/recall.sh` finds node when it is not on PATH). It reads the transcript of the context that edits (the session's, or `<session>/subagents/agent-<id>.jsonl`), and only when that transcript has a `compact_boundary` adds, as `additionalContext`, the node files and rule ids that `where` reports for the file, with the text of each rule: those anchored at it, or all of the node's when the node covers it only by folder. It does not list the tests that cite each rule, because that reads every test file; the message points to `where` for them. At most 3000 characters, once per file and once per rule for each compaction and context (marks in the system temp folder); nothing for a node already read, or a file already given to `where`, since the last compaction. It never blocks and decides no permission: any problem is silence and exit 0.
+
+**Not verified live:** it was tested with real transcripts and with simulated hook input, not inside a running Claude Code. Still to confirm there: that `additionalContext` reaches the model, in the main session and in a subagent, which `transcript_path` and `agent_id` a subagent sends, and the oldest version that supports it.
+
+Limits: by the Claude Code docs, `additionalContext` arrives **next to the result of that edit, not before it**, so the first edit after a compaction is written without the rules and has to be reviewed against them. Codex is not covered. Edits made through a shell command (`sed`, a script) are not seen. A project outside the session's folder is skipped, except a worktree of the same repo. Edits made in parallel may each bring the same reminder. The hook has 10 seconds; past that Claude Code ends it and the edit goes on without the reminder.
 
 ## Threat model
 
@@ -56,4 +65,4 @@ What the hook checks is `brain.mjs check --staged --quiet --message-file <msg>`:
 - **`--staged` reads the nodes, the generated files and `brain.config.json` from the index.** A config that is not in the index (not yet added, or untracked) is the one exception: the worktree copy is used and the check says so, even with `--quiet`, so the hook shows it. Anchors are resolved in the worktree, not in the index: a symbol that exists only in unstaged code passes the hook. CI catches it.
 - **Merges in `--since`**: a merge commit answers only for what it changed itself (an edit made in the merge, a conflict resolution), found by re-merging its parents (git >= 2.38); files merged automatically from both sides stay with the side commits and their waivers. When a merge is flagged (`COUPLING_STALE` on a file whose commits were all waived): put the trailer on the merge commit itself, or rebase instead of merging. With git < 2.38 every file that differs from both parents counts, so an automatic merge of a file edited on both sides needs the trailer too.
 - **The installer verifies its git writes**: after setting `core.hooksPath` or the executable bit it reads the value back; a write that failed (locked config or index, read-only repo) is reported as a manual step with the command to run, and the exit code is 1.
-- **Uninstall**: `git config --unset core.hooksPath`, remove the SessionStart entry from `.claude/settings.json`, delete `.codex/hooks.json`.
+- **Uninstall**: `git config --unset core.hooksPath`, remove the SessionStart entry and the PreToolUse entry that runs `recall.mjs` from `.claude/settings.json`, delete `.codex/hooks.json`. Removing only the PreToolUse entry turns off the reminder after a compaction.

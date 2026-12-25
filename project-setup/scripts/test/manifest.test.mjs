@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

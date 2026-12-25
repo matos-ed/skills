@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 import { ConfigError } from './config.mjs';
 
 /**

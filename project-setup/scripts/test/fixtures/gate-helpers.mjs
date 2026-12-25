@@ -1,4 +1,4 @@
-// project-setup v0.3.0
+// project-setup v0.4.0
 // Shared helpers for gate/tokens tests: temp git repos with fake steps, services and evals.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
