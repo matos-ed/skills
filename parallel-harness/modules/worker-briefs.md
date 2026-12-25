@@ -41,7 +41,7 @@ Run: <command>. Report the actual output, including failures.
 ## Economy
 - Logs, builds and test runs: full output to a temp file, on screen only the exit code, the failures and the last lines: `log=$(mktemp); <command> > "$log" 2>&1; echo "exit $? $log"; grep -niE "not ok|fail|error" "$log" | head -20; tail -15 "$log"`. When that is not enough, open the file from the same shell (`sed -n 1,80p <path>`): on Windows the Read tool does not find Git Bash `/tmp` paths. Code and rules you need to understand: read them, do not trim them.
 - Calls that do not depend on each other go in one message.
-- Heavy commands (game engine, video, full suite, build) go through the machine's queue: `python <skill>/scripts/fila.py --timeout <s> -- <command>`, started with `run_in_background`. Video recording and fps or time measurements add `--exclusivo`. Never poll with `sleep`: do other independent work, or end your turn and say which command you are waiting for; its end wakes you.
+- Heavy commands (game engine, video, full suite, build) go through the machine's queue: `python <skill>/scripts/fila.py --timeout <s> -- <command>`, started with `run_in_background`. Fps or time measurements and real-time screen capture add `--exclusivo`. Never poll with `sleep`: do other independent work, or end your turn and say which command you are waiting for; its end wakes you.
 - No single wait over ~4 minutes: split the command into independent parts that run at the same time. If it cannot be split, end your turn and report the exact command, so the coordinator runs it.
 ```
 

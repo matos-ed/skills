@@ -14,7 +14,7 @@ Output and exit code are the command's own; the queue writes to stderr, with the
 ## Which commands
 
 - **Queue:** game engine, video encoding, full test suites, builds, model import.
-- **`--exclusivo`:** video recording and any measurement of fps, frame time or duration. Other work on the machine changes the number. It waits for the running commands and nobody overtakes it, so keep it short and do not use it for ordinary tests. Ask for it on the outermost `fila.py`: inside an ordinary slot, which has neighbours, `--exclusivo` refuses to run (exit 2).
+- **`--exclusivo`:** any measurement of fps, frame time or duration, and video captured in real time (screen recording). Other work on the machine changes the result. A video rendered with a fixed step (Godot `--write-movie` with `--fixed-fps`) takes longer with neighbours but comes out the same, so it goes in an ordinary slot; the exception is a scene that reads the real clock (`Time.get_ticks_msec`). It waits for the running commands and nobody overtakes it, so keep it short and do not use it for ordinary tests. Ask for it on the outermost `fila.py`: inside an ordinary slot, which has neighbours, `--exclusivo` refuses to run (exit 2).
 - **Not in the queue:** `grep`, `git`, a single quick test, and anything that never ends (dev server, watcher), which would hold its slot forever.
 
 ## Rules

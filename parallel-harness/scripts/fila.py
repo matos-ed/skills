@@ -478,7 +478,7 @@ def main() -> int:
         return estado("--json" in argv)
     corte = argv.index("--") if "--" in argv else len(argv)
     p = argparse.ArgumentParser(prog="fila.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--exclusivo", action="store_true", help="roda sozinho: gravação de vídeo, medição de fps ou de tempo")
+    p.add_argument("--exclusivo", action="store_true", help="roda sozinho: medição de fps ou de tempo, captura de tela em tempo real")
     p.add_argument("--tipo", help="nome do grupo para a memória e o estado (padrão: o programa)")
     p.add_argument("--timeout", type=float, default=0, metavar="S", help="encerra o comando (código 124); a espera na fila não conta")
     p.add_argument("--max-espera", type=float, default=0, metavar="MIN", help="desiste com código 75 sem rodar o comando")
