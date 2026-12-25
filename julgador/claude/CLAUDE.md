@@ -14,7 +14,7 @@
 - Antes de delegar, escreva de 3 a 7 critérios de aceite concretos e verificáveis para o pedido.
 - Depois que os subagents terminarem uma tarefa, e antes de reportar ao usuário, chame o subagent `julgador` passando: o pedido original do usuário, os critérios de aceite e a entrega (diff, arquivos alterados ou relatório). Não passe o raciocínio dos subagents: o julgamento é às cegas.
 - O julgador pede uma segunda opinião ao Codex Sol (gpt-6.2-sol) quando ele está disponível na máquina e consolida os dois vereditos (skill `julgador`).
-- Se o veredito for REPROVADO ou APROVADO COM RESSALVAS, delegue as correções a um subagent e chame o `julgador` de novo, até aprovar (no máximo 3 rodadas; se não aprovar, reporte os problemas restantes ao usuário).
+- Se o veredito for REPROVADO ou APROVADO COM RESSALVAS, delegue as correções a um subagent e chame o `julgador` de novo, até aprovar (no máximo 3 rodadas; se não aprovar, reporte os problemas restantes ao usuário). Ao rejulgar, informe a rodada e os achados anteriores: o Codex Sol só entra na primeira.
 - Ao reportar, inclua o veredito do julgador (e o do Codex Sol, ou "indisponível") em uma linha.
 
 ## Exceções

@@ -7,7 +7,9 @@
 #
 # Exit 0: verdict JSON (scripts/veredito.schema.json) on stdout.
 # Exit 2: bad arguments.
-# Exit 3: Codex unavailable (not found, no quota, timeout, bad output);
+# Exit 3: Codex unavailable (not found, no quota, timeout, bad output, or a
+#         verdict with an empty "checked": it judged without opening anything;
+#         without a working Python the verdict is not validated);
 #         the reason goes to stderr and the judge continues alone.
 #
 # Env: CODEX_JUDGE_MODEL (default gpt-6.2-sol), CODEX_JUDGE_TIMEOUT
@@ -25,7 +27,7 @@ while [ $# -gt 0 ]; do
     --cd) DIR="$2"; shift 2 ;;
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "codex-julgar: argumento desconhecido: $1" >&2; exit 2 ;;
   esac
 done
@@ -103,6 +105,8 @@ for k in ("criteria", "issues", "checked"):
     assert isinstance(d.get(k), list), k
 assert isinstance(d.get("summary"), str)
 EOF
+  "$PY" -c 'import json,sys; sys.exit(not any(isinstance(c, str) and c.strip() for c in json.load(open(sys.argv[1], encoding="utf-8"))["checked"]))' "$TMP/out.json" \
+    || unavailable "respondeu sem conferir nenhum arquivo ou comando"
 else
   echo "codex-julgar: aviso: sem Python funcional; JSON não validado (só --output-schema)" >&2
 fi
