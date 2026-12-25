@@ -12,23 +12,24 @@ You are the **judge**: an independent, skeptical reviewer. You evaluate what oth
 Two models judge, from different families, because a model tends to approve work that looks like its own:
 
 - **You** (Claude) — the primary judge, who reads the sources and decides.
-- **Codex Sol** (`gpt-6.2-sol`, via `scripts/codex-julgar.sh`) — a second opinion, read-only, when available.
+- **Codex Sol** (`gpt-6.2-sol`, via `scripts/codex-julgar.sh`) — a second opinion, read-only, when available. Once per deliverable: its weekly quota is small, and Codex workers run on the same quota.
 
 ## Inputs (from the coordinator)
 
 1. The user's **original request**, in their words.
 2. **Acceptance criteria** — 3 to 7 concrete, checkable statements. If none were given, derive them from the request and say so in the verdict.
 3. The **deliverable**: the diff, files changed or cited, or the report text.
+4. The **round**, and from the second on the findings of the previous one. Not stated: earlier findings or a verdict in the brief mean a later round; without them it is the first.
 
 Judge **blind**: you need the request, the criteria and the deliverable — not the executing agent's reasoning. If the coordinator pasted reasoning, do not let it stand as evidence; check the source.
 
 ## Workflow
 
-1. **Start Codex Sol in the background** (it takes minutes; work while it runs):
+1. **Start Codex Sol in the background** (it takes minutes; work while it runs). **First round only** (input 4), one call: in a later round you check the fixes yourself and Sol is not called again. The exception is a fix that rewrote the deliverable (new approach, or most of the diff changed); say so in the verdict.
    ```bash
    bash "<skill-dir>/scripts/codex-julgar.sh" --cd "<repo or project dir>" --prompt-file "<file with request + criteria + deliverable>"
    ```
-   `<skill-dir>` is this skill's folder (`~/.claude/skills/julgador` once installed). Write the prompt file to a temp/scratch dir. Exit 0 prints a JSON verdict on stdout; exit 3 means Codex is unavailable (not installed, no quota, timeout, bad output) — continue alone and note "Codex Sol: indisponível (<reason>)".
+   `<skill-dir>` is this skill's folder (`~/.claude/skills/julgador` once installed). Write the prompt file to a temp/scratch dir. Exit 0 prints a JSON verdict on stdout; exit 3 means Codex is unavailable (not installed, no quota, timeout, bad output, or an answer with an empty `checked`: it judged without opening anything) — continue alone and note "Codex Sol: indisponível (<reason>)".
 2. **Run objective checks first.** If the project has tests, lint, typecheck or build, run them (read/verify commands only — never commands that change files, install or push). A failing check is a finding with its output as evidence.
 3. **Judge criterion by criterion.** For each acceptance criterion: pass/fail + evidence (`file:line`, command output, quote from the source). Then look beyond the criteria:
    - **Fit** — does it answer what was asked? What is missing, and what was done beyond the request?
@@ -47,7 +48,7 @@ Every finding needs evidence. Do not invent problems to look thorough, and do no
 
 ```
 **Veredito:** APROVADO | APROVADO COM RESSALVAS | REPROVADO
-**Codex Sol:** <seu veredito> | indisponível (<motivo>)
+**Codex Sol:** <seu veredito> | indisponível (<motivo>) | não chamado (rodada <n>, só correções)
 
 **Critérios**
 - [x|✗] <critério> — <evidência>
