@@ -18,8 +18,17 @@ Observed 2026-11-29 (game project, one coordinator + six agent sessions): the co
 
 1. **Unit of work: one fresh session per task, or per small batch of related tasks.** A task ends in something verifiable (a prototype, a module, a phase gate) and fits in roughly 15–40 turns. Smaller than ~15 tool calls: do it inline or as a step on a warm session — a new session pays its start-up for nothing.
 2. **State lives in files, not in chat.** Each agent role keeps a handoff doc (in the game project: the *fio condutor* `docs/agentes/<name>.md`): goal, state, next step, decisions with reasons, waiting-on, how to verify, log. The agent updates it **after each work block and at the end of the task**, so a cut (usage limit, crash) loses little. The coordinator reads docs, not transcripts.
-3. **Reset by size and by finish, never by clock.** Start fresh when: the task is done; the context passes ~200–300K tokens (about 20–30% of a 1M window); the session was idle longer than the cache TTL and its context is above ~100K; the session went down a wrong path.
-4. **Resume only small and warm.** `SendMessage` to an existing session only for a follow-up in the same task while its context is small (under ~100K). Otherwise: fresh session + brief that points to the handoff doc.
+3. **Reset at a change of subject, and only above a base size.** A fresh session is not free: it writes its own start (measured median 105K tokens, 42K of them already cached) plus what it has to re-read. While the cache is warm, staying is cheaper below the base.
+
+   | Context now | Cache warm (last turn under 1 h ago) | Cache cold |
+   | --- | --- | --- |
+   | under 150K | stay | stay |
+   | 150–250K | stay | fresh, if the subject changed |
+   | 250–300K | fresh, if the new subject needs ~35+ model calls | fresh, if the subject changed |
+   | above 300K | fresh, if it needs ~25+ calls | fresh, if the subject changed |
+
+   A finished task or phase counts as a change of subject. A task half done: stay, whatever the size, and let the handoff doc protect the state. A session that went down a wrong path: fresh, whatever the size. The numbers assume Opus prices and a handoff of ~2K tokens written and ~30K re-read. With a cold cache the costs already meet at ~99K; 150K leaves a margin for the detail a switch loses. The switch costs ~0.79 USD and pays back 0.2 USD per million tokens no longer re-read, at every call (61 calls at 200K, 34 at 250K, 24 at 300K).
+4. **Resume when small, warm or half done.** `SendMessage` to an existing session only for a follow-up in the same task while its context is small (under ~100K), its cache is warm, or the task is half done (rule 3). Otherwise: fresh session + brief that points to the handoff doc. Subagents go cold in 5 minutes, not 1 hour (`modules/worker-briefs.md`, "Warm lasts 5 minutes").
 5. **Keep the coordinator lean.** It holds decisions, not evidence. Restart it at phase boundaries from the state doc. Wake a session only when its phase begins; no status pings; one batched message per agent; ask children to end a turn with a report of at most 5 lines plus a pointer to their doc.
 6. **Size tasks to the quota.** Before launching, check `get_usage` (5-hour and weekly windows, and whether extra usage is enabled or capped). With the 5-hour window above ~70–80%, or extra usage at its cap, queue large tasks instead of starting them. Each task must be able to finish inside the remaining quota, with docs checkpointed.
 7. **Models.** Pass `model` explicitly. Agents default to Sonnet, cheaper for mechanical work; the strong model is for planning and design-heavy work.
