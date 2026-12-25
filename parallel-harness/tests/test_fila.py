@@ -46,6 +46,25 @@ class Regras(unittest.TestCase):
         self.assertEqual(fila.limite(regs(2, 1.6), CFG), 2)
         self.assertEqual(fila.limite(regs(2, 1.6) + regs(1, 2.1), CFG), 1)
 
+    def test_minimo_vale_mais_que_a_mediana_e_nao_passa_do_teto(self):
+        cinco = {**CFG, "base": 5, "teto": 5}
+        self.assertEqual(fila.limite(regs(4, 1.6), cinco), 4)  # a mediana derruba
+        self.assertEqual(fila.limite(regs(4, 1.6), {**cinco, "minimo": 5}), 5)
+        self.assertEqual(fila.limite([], {**CFG, "minimo": 9}), 6)
+        sem_memoria = fila.decidir(EU, [], rodando(1), regs(4, 1.6), {**cinco, "minimo": 5}, 100)
+        self.assertFalse(sem_memoria[0])
+
+    def test_separar_curtos_e_longos(self):
+        t = {"a": 200, "b": 5, "c": 900, "d": 180}
+        self.assertEqual(fila.separar(["a", "b", "c", "novo", "d", "b"], t, 180), (["novo", "b", "d"], ["a", "c"]))
+        self.assertEqual(fila.separar(["b", "novo"], t, 180, ["novo", "fora"]), (["b"], ["novo"]))
+
+    def test_duracao_ignora_falha_e_estouro(self):
+        ok, quebrou, estouro = {"s": 300, "rc": 0}, {"s": 5, "rc": 1}, {"s": 60, "rc": 124, "estourou": True}
+        self.assertEqual(fila.duracao([ok, quebrou, quebrou, estouro]), 300)
+        self.assertEqual(fila.duracao([quebrou, estouro]), 60)
+        self.assertIsNone(fila.duracao([]))
+
     def test_mediana_ignora_um_comando_fora_da_curva(self):
         r = regs(3, 1.1) + [{"comando": "x", "tipo": "g", "s": s, "juntos": j} for j, s in ((3, 10), (4, 900))]
         self.assertAlmostEqual(fila.razao(r, 3), 1.1)
@@ -290,6 +309,55 @@ class Real(unittest.TestCase):
         out, err = b.communicate(timeout=90)
         (self.dir / "solta").touch()
         self.assertEqual((b.returncode, out), (75, ""), err)
+
+    def lote(self, codigo, *op):
+        return subprocess.run([sys.executable, "-B", str(RAIZ / "scripts/fila.py"), "lote", "--saida", str(self.dir / "logs"), *op, "--",
+                               sys.executable, "-c", codigo, "{}", str(self.log)], env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=150)
+
+    ITEM = "import sys,pathlib;i=sys.argv[1];(pathlib.Path(sys.argv[2])/i).touch();print('disse',i);sys.exit(i.startswith('ruim'))"
+
+    def test_lote_longos_so_na_entrega_e_nunca_calados(self):
+        r = self.lote(self.ITEM, "--curtos", "--longos", "lento", "--itens", "lento", "a", "b")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual({p.name for p in self.log.iterdir()}, {"a", "b"})
+        self.assertRegex(r.stdout, r"NAO RODOU lento .*entrega")
+        self.assertIn("lote: 2 ok, 0 com falha, 1 sem rodar", r.stdout)
+        self.assertIn("disse a", (self.dir / "logs" / "01-a.log").read_text(encoding="utf-8"))
+        r = self.lote(self.ITEM, "--longos", "lento", "--itens", "lento", "a")
+        self.assertIn("lote: 2 ok, 0 com falha, 0 sem rodar", r.stdout)
+        self.assertEqual(len((self.dir / "historico.jsonl").read_text().splitlines()), 4)  # one ticket and one measure per item
+
+    def test_lote_reconhece_o_longo_pelo_historico_mesmo_com_falhas_rapidas(self):
+        cmd = [sys.executable, "-c", self.ITEM, "lento", str(self.log)]
+        quem = {"comando": fila.assinatura(fila.tipo_de(cmd), cmd), "tipo": fila.tipo_de(cmd), "juntos": 1, "mb": 1, "fim": round(time.time())}
+        (self.dir / "historico.jsonl").write_text("".join(json.dumps({**quem, "s": s, "rc": rc}) + "\n" for s, rc in ((300, 0), (5, 1), (5, 1))))
+        r = self.lote(self.ITEM, "--curtos", "--itens", "lento")
+        self.assertEqual(r.returncode, 75)  # nothing ran: not a pass
+        self.assertRegex(r.stdout, r"NAO RODOU lento  ~300s")
+        self.assertEqual(list(self.log.iterdir()), [])
+
+    def test_lote_curto_com_falha_segura_os_longos(self):
+        r = self.lote(self.ITEM, "--longos", "lento", "--itens", "ruim", "lento", "a")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual({p.name for p in self.log.iterdir()}, {"ruim", "a"})
+        self.assertRegex(r.stdout, r"NAO RODOU lento .*curto falhou")
+        r = self.lote(self.ITEM, "--tudo", "--falha", "disse a", "--longos", "lento", "--itens", "a", "lento")
+        self.assertEqual(r.returncode, 1)  # exit code 0, but the output matches --falha
+        self.assertTrue((self.log / "lento").exists())
+
+    def test_lote_devolve_a_vaga_entre_um_item_e_outro(self):
+        self.config(base=1, teto=1)
+        ordem = "import sys,time,pathlib;i=sys.argv[1];a=time.time()\n" \
+                "while i=='p1' and len(list(pathlib.Path(sys.argv[2]).parent.glob('fichas/*.json')))<2 and time.time()-a<60: time.sleep(.05)\n" \
+                "(pathlib.Path(sys.argv[2])/i).write_text(f'{a} {time.time()}')"
+        p = subprocess.Popen([sys.executable, "-B", str(RAIZ / "scripts/fila.py"), "lote", "--itens", "p1", "p2", "--",
+                              sys.executable, "-c", ordem, "{}", str(self.log)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait(90)))
+        self.assertEqual(self.esperar_rodando(1), 1)
+        outro = self.marca("outro", 0)
+        self.assertEqual((outro.wait(90), p.wait(90)), (0, 0))
+        t = self.tempos()
+        self.assertLess(t["outro"][1], t["p2"][0], t)
 
     def test_historico_que_nao_grava_nao_muda_o_resultado(self):
         (self.dir / "historico.jsonl").mkdir()

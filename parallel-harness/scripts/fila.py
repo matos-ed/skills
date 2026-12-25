@@ -3,12 +3,14 @@
 
     python fila.py -- godot --headless --path . --script res://tests/x.gd
     python fila.py --exclusivo -- python medir_fps.py     # espera a fila esvaziar e roda sozinho
+    python fila.py lote --curtos --itens a b c -- godot --headless --script res://tests/{}.gd   # uma vaga por teste
     python fila.py estado                                 # quem roda, quem espera, qual o limite e por quê
 
 A saída e o código de saída são os do comando; os avisos da fila vão para o stderr com o prefixo "fila:".
 
 Quantos rodam juntos: começa em `base` (3) e muda pela mediana. Para o mesmo comando, compara o tempo com n e com
-n+1 juntos; a vaga a mais só fica se render de verdade. Ninguém além do primeiro entra sem memória livre.
+n+1 juntos; a vaga a mais só fica se render de verdade. `minimo`, escolhido por quem usa a máquina, vale mais que a
+mediana. Ninguém além do primeiro entra sem memória livre.
 """
 import argparse
 import contextlib
@@ -23,11 +25,14 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NT = os.name == "nt"
-PADRAO = {"base": 3, "teto": max(3, min(6, (os.cpu_count() or 4) // 2)), "folga_mb": 300, "memoria_mb": 400}
+PADRAO = {"base": 3, "teto": max(3, min(6, (os.cpu_count() or 4) // 2)), "folga_mb": 300, "memoria_mb": 400,
+          "minimo": 1, "longo_s": 180}
 MIN_COMANDOS = 4        # comandos diferentes, vistos com n e com n+1, para a mediana valer
 GANHO = 1.05            # a vaga a mais precisa render pelo menos 5%
 VALIDADE = 14 * 86400   # o histórico vence: a máquina e os projetos mudam
@@ -286,7 +291,7 @@ def limite(registros: list[dict], cfg: dict) -> int:
     if n == cfg["base"]:
         while n > 1 and (r := razao(registros, n - 1)) is not None and not rende(n - 1, r):
             n -= 1
-    return n
+    return max(n, min(int(cfg.get("minimo", 1)), cfg["teto"]))
 
 
 def memoria_do_tipo(registros: list[dict], tipo: str, cfg: dict) -> float:
@@ -442,6 +447,88 @@ def rodar(a, cmd: list[str]) -> int:
             grupo.soltar()
 
 
+# --- lote --------------------------------------------------------------------------------------------------------
+
+def duracao(registros: list[dict]) -> float | None:
+    """Mediana das execuções que passaram: teste que quebra no começo acaba antes e pareceria curto. Se nenhuma passou,
+    a mais demorada, que é o mínimo que ele leva."""
+    certas = [r.get("s", 0) for r in registros if r.get("rc") == 0]
+    return statistics.median(certas) if certas else max((r.get("s", 0) for r in registros), default=None)
+
+
+def separar(itens: list[str], tempo: dict[str, float], longo_s: float, ditos=()) -> tuple[list[str], list[str]]:
+    """(curtos, longos), cada um do mais rápido para o mais lento. Longo é o que a medida ou `ditos` diz; o item sem
+    nenhum dos dois conta como curto e vem antes: é teste novo."""
+    ordem = sorted(dict.fromkeys(itens), key=lambda i: tempo.get(i, 0))
+    longos = [i for i in ordem if i in ditos or tempo.get(i, 0) > longo_s]
+    return [i for i in ordem if i not in longos], longos
+
+
+def lote(argv: list[str]) -> int:
+    """Um comando por item, cada um com a sua vez na fila: entre um e outro, a vaga atende quem espera."""
+    corte = argv.index("--") if "--" in argv else len(argv)
+    p = argparse.ArgumentParser(prog="fila.py lote", description=lote.__doc__)
+    p.add_argument("--itens", nargs="+", required=True, help="cada item troca o {} do comando")
+    p.add_argument("--longos", nargs="+", default=[], help="itens longos que a fila ainda não mediu; nome fora de --itens é ignorado")
+    p.add_argument("--curtos", action="store_true", help="só os curtos; os longos são listados e ficam para a entrega")
+    p.add_argument("--tudo", action="store_true", help="roda os longos mesmo se um curto falhar")
+    p.add_argument("--juntos", type=int, default=1, help="quantos do lote disputam a fila ao mesmo tempo (padrão 1)")
+    p.add_argument("--falha", metavar="REGEX", help="texto na saída que também conta como falha")
+    p.add_argument("--saida", metavar="PASTA", help="pasta dos logs (padrão: uma nova, temporária)")
+    p.add_argument("--tipo")
+    p.add_argument("--timeout", type=float, default=0, metavar="S", help="limite de cada item; a espera na fila não conta")
+    a = p.parse_args(argv[:corte])
+    cmd = argv[corte + 1:]
+    if not any("{}" in c for c in cmd):
+        p.error("falta o comando depois de --, com {} no lugar do item")
+    if a.curtos and a.tudo:
+        p.error("--curtos e --tudo se contradizem")
+    falha = re.compile(a.falha) if a.falha else None
+    if os.environ.get(DENTRO):
+        avisar("este lote já roda dentro de uma vaga e vai segurá-la até o fim; chame o lote direto, sem outro fila.py por fora")
+    fila, tipo = Fila(), (a.tipo or tipo_de(cmd)).lower()
+    montar = {i: [c.replace("{}", i) for c in cmd] for i in a.itens}
+    medidas: dict[str, list[dict]] = {}
+    for r in fila.registros():
+        medidas.setdefault(r.get("comando"), []).append(r)
+    tempo = {i: d for i, c in montar.items() if (d := duracao(medidas.get(assinatura(tipo, c), []))) is not None}
+    curtos, longos = separar(a.itens, tempo, fila.cfg["longo_s"], a.longos)
+    ordem = {i: n for n, i in enumerate(curtos + longos, 1)}
+    pasta = Path(a.saida or tempfile.mkdtemp(prefix="fila-lote-"))
+    pasta.mkdir(parents=True, exist_ok=True)
+
+    def um(item: str) -> bool:
+        nome = re.sub(r"[^\w.-]+", "_", item)
+        log = pasta / f"{ordem[item]:02d}-{nome}.log"
+        chamada = [sys.executable, str(Path(__file__).resolve()), "--tipo", tipo, "--timeout", str(a.timeout), "--", *montar[item]]
+        inicio = time.time()
+        with open(log, "wb") as f:
+            rc = subprocess.run(chamada, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+        achou = falha and falha.search(log.read_text(encoding="utf-8", errors="replace"))
+        ok = rc == 0 and not achou
+        print(f"{'OK   ' if ok else 'FALHA'} {item}  saida={rc}  {time.time() - inicio:.0f}s com a espera  {log}"
+              + (f"  | {achou.group(0)}" if achou else ""), flush=True)
+        return ok
+
+    grupo = Grupo()
+    with ThreadPoolExecutor(max(1, a.juntos)) as ex:
+        certos = list(ex.map(um, curtos))
+        faltou = []
+        if longos and a.curtos:
+            faltou, motivo = longos, "longo, fica para a entrega (rode sem --curtos)"
+        elif longos and not all(certos) and not a.tudo:
+            faltou, motivo = longos, "longo, não rodou porque um curto falhou"
+        else:
+            certos += ex.map(um, longos)
+    grupo.soltar()
+    for i in faltou:
+        print(f"NAO RODOU {i}  {f'~{tempo[i]:.0f}s' if i in tempo else 'sem medida'}  {motivo}")
+    print(f"lote: {sum(certos)} ok, {len(certos) - sum(certos)} com falha, {len(faltou)} sem rodar")
+    if not certos:
+        return 75  # nada rodou: não é um lote aprovado
+    return 0 if all(certos) else 1
+
+
 def estado(como_json: bool) -> int:
     fila = Fila()
     with fila.trava():
@@ -456,7 +543,7 @@ def estado(como_json: bool) -> int:
                           "registros": len(regs),
                           "memoria_livre_mb": livre and round(livre), "fichas": fichas}, ensure_ascii=False))
         return 0
-    print(f"limite {n} (base {fila.cfg['base']}, teto {fila.cfg['teto']}), {len(regs)} comandos medidos"
+    print(f"limite {n} (base {fila.cfg['base']}, teto {fila.cfg['teto']}, mínimo {fila.cfg['minimo']:g}), {len(regs)} comandos medidos"
           + (f", memória livre {livre:.0f} MB" if livre is not None else ""))
     for i, r in medianas.items():
         quanto = f"tempo mediano x{r:.2f}" if math.isfinite(r) else "passa a estourar o tempo"
@@ -476,6 +563,8 @@ def main() -> int:
     argv = sys.argv[1:]
     if argv[:1] == ["estado"]:
         return estado("--json" in argv)
+    if argv[:1] == ["lote"]:
+        return lote(argv[1:])
     corte = argv.index("--") if "--" in argv else len(argv)
     p = argparse.ArgumentParser(prog="fila.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--exclusivo", action="store_true", help="roda sozinho: medição de fps ou de tempo, captura de tela em tempo real")
