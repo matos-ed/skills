@@ -1,9 +1,9 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 
 /** Path with forward slashes (form used in nodes, git and reports). */
 export function toPosix(p) {

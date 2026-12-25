@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -407,7 +407,7 @@ function cli(root, ...args) {
 
 test('CLI: version, usage errors, exit codes, --json', () => {
   const root = makeRepo();
-  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.4.0');
+  assert.equal(cli(root, 'version').out.trim(), 'project-setup 0.4.1');
   assert.equal(cli(root, 'nope').code, 2);
   assert.equal(cli(root, 'check', '--bogus').code, 2);
   assert.equal(cli(root, 'impact').code, 2);

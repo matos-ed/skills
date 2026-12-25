@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
@@ -23,8 +23,10 @@ test('templates stay equal to what the installer generates', () => {
   const root = makeRepo();
   const cfg = loadConfig(root);
   assert.equal(template('hooks/brain-session.txt'), SESSION_TEMPLATE);
-  const claude = template('hooks/claude-settings.fragment.json').replace('{sessionFile}', cfg.sessionFile).replace('{scriptsDir}', 'tools/project-setup');
-  assert.deepEqual(JSON.parse(claude), { hooks: { SessionStart: [claudeEntry(cfg)], PreToolUse: [preEditEntry('tools/project-setup')] } });
+  const claude = template('hooks/claude-settings.fragment.json').replace('{sessionFile}', cfg.sessionFile);
+  assert.deepEqual(JSON.parse(claude), { hooks: { SessionStart: [claudeEntry(cfg)] } });
+  const reminder = template('hooks/claude-recall.fragment.json').replace('{scriptsDir}', 'tools/project-setup');
+  assert.deepEqual(JSON.parse(reminder), { hooks: { PreToolUse: [preEditEntry('tools/project-setup')] } });
   const codex = codexEntry(cfg, root);
   const win = codex.hooks[0].commandWindows.match(/"(.+)"$/)[1];
   assert.match(win, /^[A-Za-z]:\\.+\\docs\\brain\\session\.txt$|^\\.+session\.txt$/);
@@ -80,8 +82,8 @@ test('--apply installs; a second run changes nothing; existing hooks are kept', 
   assert.equal(hooksPath(s.root), 'tools/project-setup/hooks');
   const settings = JSON.parse(read(s.root, '.claude/settings.json'));
   assert.deepEqual(settings.enabledMcpjsonServers, ['x']);
-  // a PreToolUse hook of another matcher stays as it was; the reminder hook is its own group
-  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }, preEditEntry('tools/project-setup')]);
+  // a PreToolUse hook of the project stays as it was, and the reminder is not added
+  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }]);
   assert.deepEqual(settings.hooks.SessionStart.map((g) => g.hooks[0].command), ['echo hello', 'cat "${CLAUDE_PROJECT_DIR:-.}/docs/brain/session.txt"']);
   const codex = JSON.parse(read(s.root, '.codex/hooks.json')).hooks.SessionStart[0].hooks[0];
   assert.equal(codex.command, 'cat "$(git rev-parse --show-toplevel)/docs/brain/session.txt"');
@@ -337,23 +339,53 @@ test('a git write that fails is reported as a manual step, not as installed', ()
   assert.match(git(t.root, 'ls-files', '-s', '--', 'tools/project-setup/hooks/commit-msg'), /^100755 /);
 });
 
-test('claude target: SessionStart and PreToolUse; CRLF and missing hook scripts; uninstall is documented', () => {
+test('the reminder after a compaction is off unless --recall asks for it, and stays once it is on', () => {
   const s = setup();
-  const dry = run(s, '--targets', 'claude');
+  const events = () => Object.keys(JSON.parse(read(s.root, '.claude/settings.json')).hooks);
+  // a missing recall script is no problem while the reminder is off
+  rmSync(join(s.root, 'tools/project-setup/hooks/recall.sh'));
+  const off = run(s, '--apply');
+  assert.equal(off.code, 0, off.out + off.err);
+  assert.doesNotMatch(off.out, /recall|PreToolUse/);
+  assert.deepEqual(events(), ['SessionStart']);
+  installScripts(s.root);
+  assert.equal(run(s, '--apply').code, 0);
+  assert.deepEqual(events(), ['SessionStart']);
+  assert.equal(run(s, '--apply', '--recall').code, 0);
+  assert.deepEqual(events(), ['SessionStart', 'PreToolUse']);
+  // a project that turned it on keeps it on a later run without the flag
+  const later = run(s, '--apply');
+  assert.match(later.out, /= \[claude\] \.claude\/settings\.json: PreToolUse hook present/);
+  assert.deepEqual(events(), ['SessionStart', 'PreToolUse']);
+  // a hook of the project that only looks like it does not turn it on, and is not duplicated
+  for (const command of ['node scripts/my-recall.mjs', 'node tools/project-setup/recall.mjs']) {
+    const own = [{ matcher: 'Edit', hooks: [{ type: 'command', command }] }];
+    write(s.root, '.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: own } }));
+    assert.equal(run(s, '--apply').code, 0);
+    assert.deepEqual(JSON.parse(read(s.root, '.claude/settings.json')).hooks.PreToolUse, own);
+  }
+  const bad = run(s, '--recall', '--targets', 'git');
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /--recall needs the claude target/);
+});
+
+test('--recall: SessionStart and PreToolUse; CRLF and missing hook scripts; uninstall is documented', () => {
+  const s = setup();
+  const dry = run(s, '--targets', 'claude', '--recall');
   assert.match(dry.out, /~ \[claude\] \.claude\/settings\.json: would: PreToolUse hook added \(new file\)/);
   const sh = 'tools/project-setup/hooks/recall.sh';
   write(s.root, sh, read(s.root, sh).replace(/\r?\n/g, '\r\n'));
-  const r = run(s, '--apply', '--targets', 'claude');
+  const r = run(s, '--apply', '--targets', 'claude', '--recall');
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(read(s.root, sh).includes('\r'), false);
-  const again = JSON.parse(run(s, '--apply', '--targets', 'claude', '--json').out);
+  const again = JSON.parse(run(s, '--apply', '--targets', 'claude', '--recall', '--json').out);
   assert.deepEqual(again.actions.filter((a) => a.status !== 'ok'), []);
   assert.equal(JSON.parse(read(s.root, '.claude/settings.json')).hooks.PreToolUse.length, 1);
 
   // without the script the PreToolUse hook is not installed; SessionStart still is
   const t = setup();
   rmSync(join(t.root, 'tools/project-setup/recall.mjs'));
-  const partial = run(t, '--apply', '--targets', 'claude');
+  const partial = run(t, '--apply', '--targets', 'claude', '--recall');
   assert.equal(partial.code, 1);
   assert.match(partial.out, /! \[claude\] tools\/project-setup\/recall\.mjs: hook script is missing/);
   const hooks = JSON.parse(read(t.root, '.claude/settings.json')).hooks;

@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // Shared helpers for the brain tests added in v0.2: temp git repos with a built, committed brain.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

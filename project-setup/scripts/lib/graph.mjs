@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 import { estimateTokens, stringifyJsonSorted } from './fsutil.mjs';
 
 function byId(a, b) {

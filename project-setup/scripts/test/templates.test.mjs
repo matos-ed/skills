@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // The shipped templates and docs stay consistent with the scripts.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

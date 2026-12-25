@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // The PreToolUse hook that brings the rules of a file back after a context compaction.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -20,7 +20,7 @@ const ALL = [...NODES, BILLING];
 function project(nodes = ALL, config = CONFIG) {
   const root = makeRepo({ nodes, config });
   const dir = installScripts(root);
-  const r = runScript(join(root, dir, 'install-hooks.mjs'), root, ['--apply', '--targets', 'claude']);
+  const r = runScript(join(root, dir, 'install-hooks.mjs'), root, ['--apply', '--targets', 'claude', '--recall']);
   assert.equal(r.code, 0, r.out + r.err);
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '--no-verify', '-m', 'hooks');

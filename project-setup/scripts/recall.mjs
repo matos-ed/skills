@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // Claude Code PreToolUse hook (Edit|Write|MultiEdit|NotebookEdit); hooks/recall.sh finds node for it.
 // A compaction drops from the context the rules read earlier, so the first edit of a mapped file
 // after it brings the rules that cover the file back, as additionalContext. It never blocks and

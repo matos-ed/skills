@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // `stale`: has the code a node maps changed since the node was last confirmed? The baseline is
 // the optional frontmatter `verified: <sha>`; without it, the last commit that touched the node.
 import { matchesEntry } from './fsutil.mjs';

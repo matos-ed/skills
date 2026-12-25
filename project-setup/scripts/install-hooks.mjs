@@ -1,9 +1,9 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // Installs the brain hooks of this clone. Dry run by default; --apply writes.
 //   git     core.hooksPath -> <this folder>/hooks (commit-msg), LF line endings (sh scripts and
 //           generated brain files), executable bit
-//   claude  .claude/settings.json: SessionStart prints the brain session text; PreToolUse on file
-//           edits runs recall.mjs (the rules of a file again, after a context compaction)
+//   claude  .claude/settings.json: SessionStart prints the brain session text. Only with --recall:
+//           PreToolUse on file edits runs recall.mjs (the rules again, after a compaction)
 //   codex   .codex/hooks.json: the same, generated per clone (absolute path), kept out of git
 // Merges are idempotent and keep every hook that is already there. A core.hooksPath that is
 // already set (husky, another tool) is never overwritten: the output explains how to chain.
@@ -16,8 +16,9 @@ import { findRoot, loadConfig } from './lib/config.mjs';
 import { toPosix, VERSION, writeText } from './lib/fsutil.mjs';
 import { isMain } from './gate-lib.mjs';
 
-const USAGE = `usage: install-hooks.mjs [--apply] [--targets git,claude,codex] [--json] [--root <dir>] [--config <file>]
-       install-hooks.mjs version`;
+const USAGE = `usage: install-hooks.mjs [--apply] [--targets git,claude,codex] [--recall] [--json] [--root <dir>] [--config <file>]
+       install-hooks.mjs version
+--recall also adds the Claude Code reminder after a context compaction (off by default)`;
 
 const TARGETS = ['git', 'claude', 'codex'];
 
@@ -47,7 +48,7 @@ export function claudeEntry(config) {
   return { hooks: [{ type: 'command', command: `cat "\${CLAUDE_PROJECT_DIR:-.}/${config.sessionFile}"`, timeout: 10 }] };
 }
 
-/** PreToolUse group for .claude/settings.json (templates/hooks/claude-settings.fragment.json). */
+/** PreToolUse group for .claude/settings.json, opt-in (templates/hooks/claude-recall.fragment.json). */
 export function preEditEntry(scriptsRel) {
   // It runs at every edit: node on PATH is called directly (one process less), hooks/recall.sh
   // finds it otherwise. Guarded and ending in `exit 0`: exit code 2 would block the edit.
@@ -128,10 +129,17 @@ function readJsonFile(abs) {
   }
 }
 
+/** Is the reminder this installer writes already there? Exact command: a hook of the project with a similar name must not turn it on. */
+function hasRecall(doc, scriptsRel) {
+  const { command } = preEditEntry(scriptsRel).hooks[0];
+  const groups = doc?.hooks?.PreToolUse;
+  return Array.isArray(groups) && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command));
+}
+
 const jsonText = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
 
 /** Plans (and with `apply` performs) the installation. Returns {ok, apply, actions}. */
-export function installHooks(root, config, { apply = false, targets = null, scriptsDir = dirname(fileURLToPath(import.meta.url)) } = {}) {
+export function installHooks(root, config, { apply = false, targets = null, recall = false, scriptsDir = dirname(fileURLToPath(import.meta.url)) } = {}) {
   const actions = [];
   const add = (target, item, status, detail) => actions.push({ target, item, status, detail });
   const done = (did, would) => (apply ? did : would);
@@ -154,9 +162,11 @@ export function installHooks(root, config, { apply = false, targets = null, scri
   if (picked.includes('git')) installGit(root, config, { rel, hooksRel, apply, add, done });
   if (picked.includes('claude')) {
     const events = [['SessionStart', claudeEntry(config)]];
+    // Off unless asked for; a project that already turned it on keeps it.
+    const wanted = recall || hasRecall(readJsonFile(join(root, '.claude/settings.json')).doc, rel);
     const missing = [`${rel}/recall.mjs`, `${hooksRel}/recall.sh`, `${hooksRel}/find-node.sh`].filter((f) => !existsSync(join(root, f)));
-    if (missing.length) add('claude', missing[0], 'manual', 'hook script is missing: recopy the skill scripts (hooks/ and lib/ included)');
-    else {
+    if (wanted && missing.length) add('claude', missing[0], 'manual', 'hook script is missing: recopy the skill scripts (hooks/ and lib/ included)');
+    else if (wanted) {
       // A CRLF sh script does not run.
       toLf(root, [`${hooksRel}/recall.sh`, `${hooksRel}/find-node.sh`], { target: 'claude', apply, add, done });
       events.push(['PreToolUse', preEditEntry(rel)]);
@@ -353,7 +363,7 @@ function main(argv) {
     console.log(`project-setup ${VERSION}`);
     return EXIT.OK;
   }
-  const { flags, positionals } = parseArgs(argv, { booleans: ['apply', 'json', 'help'], strings: ['targets', 'root', 'config'] });
+  const { flags, positionals } = parseArgs(argv, { booleans: ['apply', 'json', 'help', 'recall'], strings: ['targets', 'root', 'config'] });
   if (flags.help) {
     console.log(USAGE);
     return EXIT.OK;
@@ -365,9 +375,10 @@ function main(argv) {
     const bad = targets.find((t) => !TARGETS.includes(t));
     if (bad) throw new UsageError(`unknown target "${bad}" (known: ${TARGETS.join(', ')})`);
   }
+  if (flags.recall && targets && !targets.includes('claude')) throw new UsageError('--recall needs the claude target');
   const root = flags.root ? findRoot(process.cwd(), flags.root) : flags.config ? resolve(process.cwd()) : findRoot(process.cwd());
   const config = loadConfig(root, flags.config);
-  const result = installHooks(root, config, { apply: !!flags.apply, targets });
+  const result = installHooks(root, config, { apply: !!flags.apply, targets, recall: !!flags.recall });
   if (flags.json) process.stdout.write(jsonText(result));
   else {
     const mark = { ok: '=', change: '~', changed: '+', manual: '!' };

@@ -1,4 +1,4 @@
-// project-setup v0.4.0
+// project-setup v0.4.1
 // Token estimates for the context files an agent loads, scenarios (typical vs naive) and budgets.
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';

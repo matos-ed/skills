@@ -65,4 +65,4 @@ v0.3 counts 2.1 characters per token; v0.2 counted 3.4, so it showed files about
 
 ## Coming from v0.3: rules after a compaction
 
-v0.4.0 adds a Claude Code PreToolUse hook (`hooks.md`). Recopy `scripts/` (new: `recall.mjs`, `hooks/recall.sh`), run `install-hooks.mjs` (dry run, then `--apply`) and commit `.claude/settings.json`. No config or node changes; hooks you already have are kept.
+v0.4.0 added a Claude Code PreToolUse hook that brings rules back after a compaction; since v0.4.1 it is off by default (`hooks.md`). Recopy `scripts/` (new: `recall.mjs`, `hooks/recall.sh`). A project where the v0.4.0 installer ran has the hook on and keeps it: to turn it off, remove the PreToolUse entry that runs `recall.mjs` from `.claude/settings.json`. No config or node changes; hooks you already have are kept.

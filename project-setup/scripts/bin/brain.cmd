@@ -1,5 +1,5 @@
 @echo off
-rem project-setup v0.4.0
+rem project-setup v0.4.1
 rem Launcher for cmd.exe / PowerShell when node is not on PATH:
 rem   tools\project-setup\bin\brain.cmd <command> [args]
 rem gate, tokens, install-hooks and install-skill run their own script; anything else goes to

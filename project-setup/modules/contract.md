@@ -8,7 +8,7 @@ The node format, the `--staged` check and the hooks follow the brain of the orac
 
 - Node ≥ 18, ES modules, **no dependencies** (only `node:*` built-ins; `--exact` uses the native `fetch`). Tests use `node:test` + `node:assert`; run from `scripts/` with `node --test "test/*.test.mjs"`.
 - Files: `scripts/{brain,gate,tokens,install-hooks,install-skill,recall}.mjs`, shared code in `scripts/lib/*.mjs`, shell in `scripts/hooks/{commit-msg,recall.sh,find-node.sh,find-node.cmd}` and `scripts/bin/{brain,brain.cmd}`, tests in `scripts/test/`.
-- Every script starts with `// project-setup v0.4.0` (`# ...` in sh, `rem` in cmd); the command-line ones support `version` (prints `project-setup 0.4.0`).
+- Every script starts with `// project-setup v0.4.1` (`# ...` in sh, `rem` in cmd); the command-line ones support `version` (prints `project-setup 0.4.1`).
 - Paths are always normalized to `/` internally and in output. Messages are in English, each error and warning with a code.
 - Repo root = nearest ancestor containing `docs/brain/brain.config.json`, else `--root <dir>`. All CLIs accept `--config <file>` (with no `--root`, the current directory is the root).
 - Presets are merged by the setup step (the agent writes the final config); the scripts read only `brain.config.json`.
@@ -130,7 +130,7 @@ brain.mjs version
 ## Hooks and installers
 
 ```
-install-hooks.mjs [--apply] [--targets git,claude,codex] [--json]      (run the copy inside the project)
+install-hooks.mjs [--apply] [--targets git,claude,codex] [--recall] [--json]      (run the copy inside the project)
 install-skill.mjs [--apply] [--force] [--templates <dir>] [--json]     (run from the skill, with --root <project>)
 sh tools/project-setup/bin/brain <command> [args]                      (tools\project-setup\bin\brain.cmd on Windows)
 ```
@@ -141,7 +141,7 @@ sh tools/project-setup/bin/brain <command> [args]                      (tools\pr
   - creates `<brain>/session.txt` from the session template when missing (never overwrites it);
   - adds the LF/CRLF lines of `templates/gitattributes-snippet` to `.gitattributes` (the sh and cmd scripts of `<scripts>`, plus `text eol=lf` for the generated `<brain>/INDEX.md`, `GRAPH.md`, `graph.json` and `tokens.json`, with the paths of the config), converts CRLF hook scripts and CRLF generated files to LF (a generated file whose content did not change gets its index entry refreshed, so it does not show as modified) and sets the exec bit of the hook scripts (in the git index too, verified by reading it back);
   - sets `core.hooksPath` to `<scripts>/hooks` **only** when it is unset and `.git/hooks` has no active hook, then reads the value back (a failed write is a manual step, not "installed"). A value already set **in this repo** (local or worktree scope, as `git config --show-scope` reports), or active hooks in `.git/hooks`: nothing is changed and it prints the line to chain, guarded so the existing hook keeps working where the scripts are absent: `if [ -f <scripts>/hooks/commit-msg ]; then sh <scripts>/hooks/commit-msg "$1" || exit 1; fi`. A value from the **global or system** config applies to every repo: nothing is changed, nothing is chained there, and it prints how to set a value for this repo only;
-  - merges a `SessionStart` entry (`cat "${CLAUDE_PROJECT_DIR:-.}/<brain>/session.txt"`) and a `PreToolUse` entry (matcher `Edit|Write|MultiEdit|NotebookEdit`, runs `<scripts>/recall.mjs` when it exists) into `.claude/settings.json`, keeping every other key and hook; invalid JSON is left alone and reported;
+  - merges a `SessionStart` entry (`cat "${CLAUDE_PROJECT_DIR:-.}/<brain>/session.txt"`) into `.claude/settings.json` and, only with `--recall` or when the project already has it, a `PreToolUse` entry (matcher `Edit|Write|MultiEdit|NotebookEdit`, runs `<scripts>/recall.mjs`), keeping every other key and hook; invalid JSON is left alone and reported;
   - writes `.codex/hooks.json` for this clone (`command` with `git rev-parse --show-toplevel`, `commandWindows` with the absolute path) and adds it to `.gitignore`; it is never versioned.
 - **`install-skill.mjs`**: renders `templates/brain-skill/**` with `{{project}}`, `{{version}}`, `{{brain}}`, `{{nodes}}`, `{{ledger}}`, `{{index}}`, `{{waiver}}`, `{{domainPaths}}`, `{{cmd.<name>}}`, `{{sec.<name>}}` into every `skillCopies` folder, plus `MANIFEST.json` = `{skill, generator, version, files:{path: sha256 of the LF-normalized text}}`. A copy edited in place is not overwritten without `--force`.
 - **`bin/brain`**: finds Node like the hook; `gate`, `tokens`, `install-hooks`, `install-skill` run their script, anything else goes to `brain.mjs`.

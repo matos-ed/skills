@@ -1,5 +1,5 @@
 #!/bin/sh
-# project-setup v0.4.0
+# project-setup v0.4.1
 # Claude Code PreToolUse hook when node is not on PATH (the command in settings.json calls node
 # itself when it is): finds node and runs ../recall.mjs, which reads the hook input from stdin. It
 # always exits 0 and keeps stderr quiet: exit code 2 would block the edit, and an old or broken node

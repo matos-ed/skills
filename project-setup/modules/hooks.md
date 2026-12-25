@@ -1,19 +1,21 @@
 # Hooks
 
-Three kinds of hook, all installed by `node tools/project-setup/install-hooks.mjs` (dry run; `--apply` writes):
+Two kinds of hook installed by `node tools/project-setup/install-hooks.mjs` (dry run; `--apply` writes), and an optional one that is off by default:
 
 | Hook | Where | Does |
 |---|---|---|
 | git `commit-msg` | `core.hooksPath` = `tools/project-setup/hooks` | Blocks a commit that changes mapped code without updating the node or carrying the waiver trailer |
 | SessionStart (Claude Code) | `.claude/settings.json` | Prints `docs/brain/session.txt`: read the INDEX, run `where`, the node is a hint |
 | SessionStart (Codex) | `.codex/hooks.json`, per clone, gitignored | Same text; needs an absolute path on Windows, so it is generated in each clone |
-| PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (Claude Code) | `.claude/settings.json` | After a context compaction, the first edit of a mapped file brings the rules that cover it back |
+| PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (Claude Code), **off by default**, only with `--recall` | `.claude/settings.json` | After a context compaction, the first edit of a mapped file brings the rules that cover it back |
 
-## Rules again after a compaction
+## Rules again after a compaction (optional, off by default)
+
+**Do not turn it on by default or suggest it unasked.** Turn it on (`install-hooks.mjs --recall --apply`) only in a project where rules were seen to be lost after a compaction, and when the user asks. In a small test (2026-12-25, Sonnet 5.6, 13 runs, small sample project), every run followed the 12 rules checked after a compaction, with and without the reminder: the compaction summary carried them or the agent read the nodes again. The reminder was installed in three of those runs and spoke in only one. Few runs and one model: it shows no gain, it does not prove there is none. A project that already has the hook keeps it when the installer runs without the flag.
 
 A compaction summarizes the context and the rules read before are gone; in one measured case only 5 of 19 subagents read them again before editing code, and an instruction in text is summarized away too, so this is a hook (`recall.mjs`; `hooks/recall.sh` finds node when it is not on PATH). It reads the transcript of the context that edits (the session's, or `<session>/subagents/agent-<id>.jsonl`), and only when that transcript has a `compact_boundary` adds, as `additionalContext`, the node files and rule ids that `where` reports for the file, with the text of each rule: those anchored at it, or all of the node's when the node covers it only by folder. It does not list the tests that cite each rule, because that reads every test file; the message points to `where` for them. At most 3000 characters, once per file and once per rule for each compaction and context (marks in the system temp folder); nothing for a node already read, or a file already given to `where`, since the last compaction. It never blocks and decides no permission: any problem is silence and exit 0.
 
-**Not verified live:** it was tested with real transcripts and with simulated hook input, not inside a running Claude Code. Still to confirm there: that `additionalContext` reaches the model, in the main session and in a subagent, which `transcript_path` and `agent_id` a subagent sends, and the oldest version that supports it.
+**Verified live** in Claude Code 2.1.358: in the main session it ran and stayed silent, because the nodes had been read again; in a subagent the reminder entered its transcript, once for each of four files. Not known: the oldest version that supports it.
 
 Limits: by the Claude Code docs, `additionalContext` arrives **next to the result of that edit, not before it**, so the first edit after a compaction is written without the rules and has to be reviewed against them. Codex is not covered. Edits made through a shell command (`sed`, a script) are not seen. A project outside the session's folder is skipped, except a worktree of the same repo. Edits made in parallel may each bring the same reminder. The hook has 10 seconds; past that Claude Code ends it and the edit goes on without the reminder.
 
