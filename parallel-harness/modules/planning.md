@@ -21,7 +21,7 @@ So delegating is not automatically cheap. Spawning a worker to avoid ~5K tokens 
 - **Hold decisions, not evidence.** After a worker reports, keep the conclusion; do not re-quote raw output into your own messages.
 - **Plan once, brief precisely.** A vague brief forces a re-brief round-trip that costs more than the minutes spent writing acceptance criteria up front.
 - **Batch independent spawns** in one message so workers run in parallel — after confirming they do not share heavy context (see the first rule).
-- **Suggest `/clear` before each planning cycle.** Planning quality degrades and cost climbs with stale context; tell the user explicitly: "recomendo rodar `/clear` e me re-invocar antes deste próximo planejamento". This is the rule most often skipped — if you have not said it once in a long session, you are not following this skill. The trigger is context size (about 200–300K tokens) or end of task, not elapsed time or the 5-hour usage window; with separate sessions, prefer starting a fresh one from its handoff doc (`modules/sessions.md`).
+- **Suggest `/clear` before each planning cycle.** Planning quality degrades and cost climbs with stale context; tell the user explicitly: "recomendo rodar `/clear` e me re-invocar antes deste próximo planejamento". This is the rule most often skipped — if you have not said it once in a long session, you are not following this skill. The trigger is a change of subject above the base size (table in `modules/sessions.md`, rule 3), not elapsed time or the 5-hour usage window; with separate sessions, prefer starting a fresh one from its handoff doc (`modules/sessions.md`).
 
 ## Decomposition Checklist
 

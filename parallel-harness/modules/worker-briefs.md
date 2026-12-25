@@ -37,7 +37,14 @@ Ask: *does this worker have to figure something out, or follow something?* Follo
 
 ## Verify Before Reporting
 Run: <command>. Report the actual output, including failures.
+
+## Economy
+- Logs, builds and test runs: full output to a temp file, on screen only the exit code, the failures and the last lines: `log=$(mktemp); <command> > "$log" 2>&1; echo "exit $? $log"; grep -niE "not ok|fail|error" "$log" | head -20; tail -15 "$log"`. When that is not enough, open the file from the same shell (`sed -n 1,80p <path>`): on Windows the Read tool does not find Git Bash `/tmp` paths. Code and rules you need to understand: read them, do not trim them.
+- Calls that do not depend on each other go in one message.
+- No single wait over ~4 minutes: split the command into independent parts that run at the same time. If it cannot be split, end your turn and report the exact command, so the coordinator runs it.
 ```
+
+The Economy block changes how output travels, never what is checked: every test and check still runs.
 
 **Write "do NOT edit", never "do NOT touch".** A worker read "Do NOT touch" as a prohibition on *reading*, hit a permission denial, and stopped without producing anything: **68K tokens for zero output**. When other workers are editing files in parallel, add one explicit line: *"You may read any file in the repo; these files must not be modified because other agents are editing them concurrently."*
 
@@ -55,6 +62,13 @@ Send   → step 2: "now B, same pattern you just used"
 Send   → step 3: "now C"
 Send   → step 4: "run the package's full suite and report"
 ```
+
+**Warm lasts 5 minutes.** A subagent's cache expires after 5 idle minutes (the main session's lasts 1 hour). After that, the next step writes the worker's whole context again, at about 25x the price of reading it. Measured 2026-12-20 to 24: 285 such rewrites, ~284 USD at API prices: 53% from resuming a worker that had stopped (median pause 17 min, median context 230K), 35% from commands that ran past 4 minutes, 12% from workers left idle for hours after a command had ended.
+
+- Have the next step ready when a worker reports, or accept that it is cold.
+- Cold and under ~100K: resume it, a fresh start costs about the same.
+- Cold and above ~150K: spawn fresh with a short brief (goal, files, what was decided, what is left), unless the step really needs what the worker has in context, such as finishing its own half-done change. Quality decides first, price second.
+- A long command that cannot be split belongs to the main session, in the background: its cache outlives the wait.
 
 Use it when steps share files, conventions, or a pattern the first step establishes — porting a set of files, applying one refactor across a package, a build/test/fix loop.
 
